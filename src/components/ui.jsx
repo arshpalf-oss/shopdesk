@@ -2,6 +2,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CheckCircle2, AlertOctagon, Info, ArrowUpRight, ArrowDownRight, X, PackageOpen } from 'lucide-react';
+import { useApp } from '../store.jsx';
 
 /* ============ money formatting (reacts to business currency) ============ */
 export { formatMoney, compactMoney } from '../api.js';
@@ -11,12 +12,14 @@ const ToastCtx = createContext(null);
 export function useToast() { return useContext(ToastCtx); }
 
 export function ToastProvider({ children }) {
+  const { play } = useApp();
   const [toasts, setToasts] = useState([]);
   const push = useCallback((type, title, message) => {
     const id = Math.random().toString(36).slice(2);
+    play(type === 'error' ? 'error' : type === 'info' ? 'info' : 'success');
     setToasts((t) => [...t.slice(-2), { id, type, title, message }]);
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4600);
-  }, []);
+  }, [play]);
   const api = useMemo(() => ({
     success: (title, message) => push('success', title, message),
     error: (title, message) => push('error', title, message),
@@ -46,6 +49,13 @@ export function ToastProvider({ children }) {
 
 /* ============ modal ============ */
 export function Modal({ open, onClose, title, sub, children, footer, wide }) {
+  const { play } = useApp();
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (open && !wasOpen.current) play('open');
+    if (!open && wasOpen.current) play('close');
+    wasOpen.current = !!open;
+  }, [open, play]);
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose?.(); };
     if (open) window.addEventListener('keydown', onKey);
@@ -206,24 +216,24 @@ export function AreaChart({ data, height = 190, formatValue = (v) => `₹${Math.
       <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" width="100%" height="100%" style={{ display: 'block', overflow: 'visible' }}>
         <defs>
           <linearGradient id="areaFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#b7f04f" stopOpacity="0.34" />
-            <stop offset="100%" stopColor="#b7f04f" stopOpacity="0.02" />
+            <stop offset="0%" style={{ stopColor: 'var(--lime)', stopOpacity: 0.34 }} />
+            <stop offset="100%" style={{ stopColor: 'var(--lime)', stopOpacity: 0.02 }} />
           </linearGradient>
         </defs>
         {[0.25, 0.5, 0.75].map((f) => (
-          <line key={f} x1="0" x2={W} y1={PAD + innerH * f} y2={PAD + innerH * f} stroke="rgba(148,184,255,.12)" strokeDasharray="3 5" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+          <line key={f} x1="0" x2={W} y1={PAD + innerH * f} y2={PAD + innerH * f} strokeDasharray="3 5" strokeWidth="1" vectorEffect="non-scaling-stroke" style={{ stroke: 'var(--line)' }} />
         ))}
         <path d={area} fill="url(#areaFill)" />
-        <motion.path d={line} fill="none" stroke="#b7f04f" strokeWidth="2.4" strokeLinecap="round"
-          vectorEffect="non-scaling-stroke" style={{ filter: 'drop-shadow(0 0 6px rgba(183,240,79,.5))' }}
+        <motion.path d={line} fill="none" strokeWidth="2.4" strokeLinecap="round"
+          vectorEffect="non-scaling-stroke" style={{ stroke: 'var(--lime)', filter: 'drop-shadow(0 0 6px rgb(var(--lime-rgb) / .5))' }}
           initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 1.25, ease: 'easeOut' }} />
         {hoverPoint && (
-          <circle cx={hoverPoint.x} cy={hoverPoint.y} r="4.6" fill="#b7f04f" stroke="#0a0f1e" strokeWidth="2.4" vectorEffect="non-scaling-stroke" />
+          <circle cx={hoverPoint.x} cy={hoverPoint.y} r="4.6" strokeWidth="2.4" vectorEffect="non-scaling-stroke" style={{ fill: 'var(--lime)', stroke: 'var(--bg)' }} />
         )}
       </svg>
       {hoverPoint && (
         <>
-          <div style={{ position: 'absolute', top: 0, bottom: 0, left: `${hoverFrac * 100}%`, width: 1, background: 'rgba(183,240,79,.35)', pointerEvents: 'none' }} />
+          <div style={{ position: 'absolute', top: 0, bottom: 0, left: `${hoverFrac * 100}%`, width: 1, background: 'rgb(var(--lime-rgb) / .35)', pointerEvents: 'none' }} />
           <div className="chart-tip" style={{ left: `${Math.min(88, Math.max(10, hoverFrac * 100))}%`, top: Math.max(12, (hoverPoint.y / H) * height - 10) }}>
             <div style={{ color: 'var(--muted)', fontSize: 9 }}>{dayLabel(hoverPoint.day)}</div>
             <b>{formatValue(hoverPoint.total)}</b>
@@ -245,24 +255,24 @@ export function Donut({ data, size = 132, stroke = 16, centerLabel, centerValue 
   return (
     <div className="donut-wrap">
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ transform: 'rotate(-90deg)', flex: 'none' }}>
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="rgba(148,184,255,.08)" strokeWidth={stroke} />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} style={{ stroke: 'var(--panel-2)' }} />
         {data.map((d, i) => {
           const frac = d.value / total;
           const dash = frac * c;
           const el = (
             <circle key={i} cx={size / 2} cy={size / 2} r={r} fill="none"
-              stroke={d.color || DONUT_COLORS[i % DONUT_COLORS.length]} strokeWidth={stroke} strokeLinecap="round"
+              strokeWidth={stroke} strokeLinecap="round"
               strokeDasharray={`${Math.max(0.5, dash - 2.5)} ${c - Math.max(0.5, dash - 2.5)}`}
               strokeDashoffset={-(offset - c / 4)}
-              style={{ transition: 'stroke-dasharray 0.9s ease', filter: 'drop-shadow(0 0 4px rgba(0,0,0,.35))' }} />
+              style={{ stroke: d.color || DONUT_COLORS[i % DONUT_COLORS.length], transition: 'stroke-dasharray 0.9s ease', filter: 'drop-shadow(0 0 4px rgba(0,0,0,.35))' }} />
           );
           offset += dash;
           return el;
         })}
         {centerValue != null && (
           <g style={{ transform: 'rotate(90deg)', transformBox: 'fill-box', transformOrigin: 'center' }}>
-            <text x="50%" y="47%" textAnchor="middle" fill="#eaeef8" fontSize="16" fontWeight="700" fontFamily="'Space Grotesk'">{centerValue}</text>
-            <text x="50%" y="63%" textAnchor="middle" fill="#8b96b6" fontSize="7" fontFamily="'JetBrains Mono'" letterSpacing="1.5">{centerLabel}</text>
+            <text x="50%" y="47%" textAnchor="middle" fontSize="16" fontWeight="700" fontFamily="'Space Grotesk'" style={{ fill: 'var(--text)' }}>{centerValue}</text>
+            <text x="50%" y="63%" textAnchor="middle" fontSize="7" fontFamily="'JetBrains Mono'" letterSpacing="1.5" style={{ fill: 'var(--muted)' }}>{centerLabel}</text>
           </g>
         )}
       </svg>

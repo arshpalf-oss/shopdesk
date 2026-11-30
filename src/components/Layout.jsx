@@ -48,7 +48,7 @@ function LiveClock() {
 }
 
 export default function Layout() {
-  const { user, business, logout } = useApp();
+  const { user, business, logout, play } = useApp();
   const navigate = useNavigate();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('shopdesk-collapsed') === '1');
@@ -65,6 +65,23 @@ export default function Layout() {
 
   useEffect(() => { setMobileOpen(false); }, [location.pathname]);
   useEffect(() => { localStorage.setItem('shopdesk-collapsed', collapsed ? '1' : '0'); }, [collapsed]);
+
+  // ripple on every primary button — pure CSS-driven feedback
+  useEffect(() => {
+    const onPointer = (e) => {
+      const btn = e.target.closest?.('.btn-primary');
+      if (!btn) return;
+      const rect = btn.getBoundingClientRect();
+      const span = document.createElement('span');
+      span.className = 'ripple';
+      span.style.left = `${e.clientX - rect.left}px`;
+      span.style.top = `${e.clientY - rect.top}px`;
+      btn.appendChild(span);
+      setTimeout(() => span.remove(), 650);
+    };
+    document.addEventListener('pointerdown', onPointer);
+    return () => document.removeEventListener('pointerdown', onPointer);
+  }, []);
 
   const initials = useMemo(() => (user?.name || 'SD').split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase(), [user?.name]);
 
@@ -98,6 +115,7 @@ export default function Layout() {
                 const badge = item.badgeKey === 'lowStock' ? lowStock : 0;
                 return (
                   <NavLink key={item.to} to={item.to} end={item.end} title={collapsed ? item.label : undefined}
+                    onClick={() => play('tab')}
                     className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
                     {({ isActive }) => (
                       <>
@@ -121,7 +139,7 @@ export default function Layout() {
               <strong>{user?.name}</strong>
               <span>{user?.role === 'admin' ? 'Owner · Admin' : 'Staff'}</span>
             </div>
-            <button className="icon-btn side-foot-extra" onClick={logout} title="Sign out" aria-label="Sign out" style={{ marginLeft: 'auto' }}>
+            <button className="icon-btn side-foot-extra" onClick={() => { play('close'); logout(); }} title="Sign out" aria-label="Sign out" style={{ marginLeft: 'auto' }}>
               <LogOut size={17} />
             </button>
           </div>
@@ -138,7 +156,7 @@ export default function Layout() {
           <button className="icon-btn hamburger" onClick={() => setMobileOpen((v) => !v)} aria-label="Toggle menu" style={{ color: 'var(--text)' }}>
             {mobileOpen ? <X size={20} /> : <Menu size={20} />}
           </button>
-          <button className="search-pill" onClick={() => setPaletteOpen(true)} aria-label="Open command palette">
+          <button className="search-pill" onClick={() => { play('open'); setPaletteOpen(true); }} aria-label="Open command palette">
             <Search size={16} />
             <span>Search products, bills, people…</span>
             <kbd className="kbd">⌘K</kbd>

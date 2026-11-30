@@ -89,7 +89,7 @@ export default function Reports() {
           {/* ---------- KPI strips ---------- */}
           <div className="kpi-grid">
             <KpiCard label="Revenue" icon={IndianRupee} value={data.kpis.revenue} format={(v) => money(v, 0)}
-              delta={revDelta} deltaLabel="vs previous period" iconColor="#b7f04f" iconBg="rgba(183,240,79,.13)" glow="rgba(183,240,79,.3)" delay={0} />
+              delta={revDelta} deltaLabel="vs previous period" iconColor="var(--lime)" iconBg="rgb(var(--lime-rgb) / .13)" glow="rgb(var(--lime-rgb) / .3)" delay={0} />
             <KpiCard label="Bills" icon={ReceiptText} value={data.kpis.invoices} format={(v) => String(Math.round(v))}
               deltaLabel={`avg bill ${money(data.kpis.avgBill, 0)}`} iconColor="#5eead4" iconBg="rgba(94,234,212,.12)" glow="rgba(94,234,212,.28)" delay={0.05} />
             <KpiCard label="Items sold" icon={ShoppingBag} value={data.kpis.itemsSold} format={(v) => Math.round(v).toLocaleString('en-IN')}
@@ -103,7 +103,7 @@ export default function Reports() {
             <KpiCard label="Expenses" icon={Wallet} value={data.kpis.expenses} format={(v) => money(v, 0)}
               deltaLabel="shop kharchas in range" iconColor="#fb6f92" iconBg="rgba(251,111,146,.12)" glow="rgba(251,111,146,.28)" delay={0.05} />
             <KpiCard label="Net profit" icon={PiggyBank} value={data.kpis.netProfit} format={(v) => money(v, 0)}
-              deltaLabel="gross profit − expenses" iconColor={data.kpis.netProfit >= 0 ? '#b7f04f' : '#fb6f92'} iconBg={data.kpis.netProfit >= 0 ? 'rgba(183,240,79,.13)' : 'rgba(251,111,146,.13)'} glow={data.kpis.netProfit >= 0 ? 'rgba(183,240,79,.3)' : 'rgba(251,111,146,.3)'} delay={0.1} />
+              deltaLabel="gross profit − expenses" iconColor={data.kpis.netProfit >= 0 ? 'var(--lime)' : 'var(--rose)'} iconBg={data.kpis.netProfit >= 0 ? 'rgb(var(--lime-rgb) / .13)' : 'rgba(251,111,146,.13)'} glow={data.kpis.netProfit >= 0 ? 'rgb(var(--lime-rgb) / .3)' : 'rgba(251,111,146,.3)'} delay={0.1} />
             <KpiCard label="Avg bill size" icon={Gauge} value={data.kpis.avgBill} format={(v) => money(v, 0)}
               deltaLabel="revenue ÷ bills" iconColor="#ffc24b" iconBg="rgba(255,194,75,.12)" glow="rgba(255,194,75,.28)" delay={0.15} />
           </div>

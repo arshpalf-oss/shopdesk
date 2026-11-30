@@ -80,7 +80,6 @@ const Business = mongoose.models.Business || mongoose.model('Business', new mong
   terms: { type: String, default: '', maxlength: 300 },
   plan: { type: String, default: 'trial', enum: ['trial', 'free', 'pro'] },
   trial_ends_at: { type: Date, default: () => new Date(Date.now() + 14 * 86400 * 1000) },
-  is_demo: { type: Boolean, default: false },
   created_at: { type: String, default: () => fmtDateTime(new Date()) },
 }, { toJSON: { transform: baseTransform }, toObject: { transform: baseTransform }, versionKey: false }));
 

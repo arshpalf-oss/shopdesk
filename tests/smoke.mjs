@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // shopdesk — browser-less smoke test.
 // Bundles the SPA, renders it inside jsdom against a RUNNING shopdesk server,
-// and asserts that key screens render real seeded data. No browser needed.
+// and asserts that key screens render for a freshly signed-up workspace. No browser needed.
 //
 //   1. start MongoDB and set MONGODB_URI (Atlas string, or mongodb://127.0.0.1:27017/shopdesk)
-//   2. create the demo workspace once:  npm run seed
-//   3. start the app:                   npm run dev
-//   4. in another terminal:             node tests/smoke.mjs [port]
+//   2. start the app:                   npm run dev
+//   3. in another terminal:             node tests/smoke.mjs [port]
+// A throwaway workspace is signed up for the run; it never touches existing data.
 //
 // Exits non-zero if any route fails to render its marker.
 import { execSync } from 'node:child_process';
@@ -18,20 +18,20 @@ import { JSDOM } from 'jsdom';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.argv[2] || process.env.PORT || 8787);
 const BASE = `http://127.0.0.1:${PORT}`;
-const DEMO = { email: 'aarav@shopdesk.demo', password: 'demo1234' };
+const RUN = `smoke${Date.now()}`;
+const DEMO = { email: `${RUN}@example.com`, password: 'smoke-test-123', name: 'Smoke Test', businessName: `Smoke Test Shop ${RUN}` };
 
 const ROUTES = [
-  ['/', 'Shivam General Store'],
-  ['/', 'INV-0'],                       // ticker / recent bills
-  ['/billing', 'Kurkure'],
-  ['/invoices', 'INV-0'],
-  ['/products', 'Kurkure'],
-  ['/purchases', 'PUR-'],
-  ['/customers', 'Rohit'],
-  ['/suppliers', 'Mahadev'],
-  ['/expenses', 'Salary'],
-  ['/reports', 'GST summary'],
-  ['/settings', 'Business profile'],
+  ['/', 'Smoke'],
+  ['/billing', 'Billing'],
+  ['/invoices', 'Bills &'],
+  ['/products', 'Products &'],
+  ['/purchases', 'Purchase'],
+  ['/customers', 'Customers &'],
+  ['/suppliers', 'Suppliers &'],
+  ['/expenses', 'Expenses &'],
+  ['/reports', 'Reports &'],
+  ['/settings', 'Appearance & feel'],
   ['/login', 'shopdesk'],
 ];
 
@@ -43,14 +43,15 @@ execSync(
   { stdio: 'inherit' }
 );
 
-// ---- 2. log in to harvest the session cookie ----------------------------
-const loginRes = await fetch(`${BASE}/api/auth/login`, {
+// ---- 2. sign up a throwaway workspace, harvest the session cookie --------
+let loginRes = await fetch(`${BASE}/api/auth/signup`, {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify(DEMO),
 });
 if (!loginRes.ok) {
-  console.error(`✗ could not log in to ${BASE} as ${DEMO.email} — is the server running? (npm run dev)`);
+  const body = await loginRes.text();
+  console.error(`✗ could not sign up a smoke workspace on ${BASE} (${loginRes.status}) ${body}`);
   process.exit(1);
 }
 const setCookie = (loginRes.headers.getSetCookie?.() || []).find((c) => c.startsWith('shopdesk_session='));
