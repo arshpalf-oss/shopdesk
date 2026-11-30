@@ -28,7 +28,7 @@ mongodb+srv://<user>:<password>@<cluster>.mongodb.net/shopdesk?retryWrites=true&
 
 **5. Open the deployed URL and create your workspace.** Sign up with your business name, your name and a login — your shop is live, empty and yours.
 
-> Self-hosting instead? Skip Vercel entirely — see **Run it yourself** below.
+> Prefer to verify before/instead of Vercel? See **Verify the connection locally** below — 15 lines of Node, no extra tooling.
 
 ### Connecting MongoDB — exact steps
 
@@ -37,28 +37,19 @@ shopdesk stores everything in one MongoDB database. Any reachable MongoDB 5+ wor
 **A. Atlas (cloud, recommended)**
 1. Sign up at [cloud.mongodb.com](https://cloud.mongodb.com) and create a **free M0 cluster** (any region close to your users).
 2. Under **Database Access**, add a database user (username + a strong password). Save these.
-3. Under **Network Access**, add IP `0.0.0.0/0` (Vercel functions have dynamic IPs) — or your server's fixed IP if self-hosting.
+3. Under **Network Access**, add IP `0.0.0.0/0` (Vercel functions have dynamic IPs).
 4. Click **Connect → Drivers → Node.js** and copy the connection string. It looks like:
    `mongodb+srv://<dbUser>:<dbPassword>@<cluster>.mongodb.net/shopdesk?retryWrites=true&w=majority`
    (Put your real password in place of `<dbPassword>`; the `shopdesk` path segment names the database.)
 5. **Vercel**: Project → Settings → Environment Variables → add `MONGODB_URI` = that string → **Redeploy** (env changes need a fresh deploy).
-6. **Self-host**: put the same line in `.env` next to `package.json` (`MONGODB_URI=mongodb+srv://...`) — `npm run dev` / `npm start` load it automatically.
+6. (Optional, to also run it on your machine) put the same line in `.env` next to `package.json` (`MONGODB_URI=mongodb+srv://...`) — `npm start` loads it automatically.
 7. Verify: `curl https://<your-app>/api/ready` → `{"ok":true,"db":"up"}` (503 with a hint if the string is wrong), and the signup page loads at `/login`.
 
-**B. Local MongoDB (development / offline)**
+**B. Verify the connection locally (no Vercel needed)**
 ```bash
-# with Docker (no local mongod needed):
-docker compose up --build        # app on :8787, mongo in a container
-# or against a local mongod:
-echo 'MONGODB_URI=mongodb://127.0.0.1:27017/shopdesk' > .env
-npm install && npm run build && npm start
-```
-
-**C. Verify the connection from your machine**
-```bash
-MONGODB_URI="mongodb+srv://..." npm run dev   # then:
-curl http://127.0.0.1:8787/api/ready   # {"ok":true,"db":"up"} means the URI works
-npm test                                        # no DB needed
+MONGODB_URI="mongodb+srv://..." npm start   # local server on :8787, SPA + API from one port
+curl http://127.0.0.1:8787/api/ready        # {"ok":true,"db":"up"} means the URI works
+npm test                                     # no DB needed
 MONGODB_URI="mongodb+srv://..." npm run test:smoke   # renders every route against your DB
 ```
 
@@ -66,27 +57,10 @@ MONGODB_URI="mongodb+srv://..." npm run test:smoke   # renders every route again
 
 ---
 
-## Run it yourself (no Vercel)
+## Local development
 
-You need Node ≥ 20 and any MongoDB 5+ (local `mongod`, Docker, or Atlas).
-
-### Option A — Docker (the easy button)
-
-```bash
-docker compose up --build
-# app on http://localhost:8787 — mongo runs alongside, no seeding, your shop starts empty
-```
-
-### Option B — plain Node
-
-```bash
-npm install
-echo 'MONGODB_URI=mongodb://127.0.0.1:27017/shopdesk' > .env
-npm run build
-npm start        # http://localhost:8787 — create your workspace from /login
-```
-
-For frontend development with HMR: `npm run dev` (API on :8787) + `npm run dev:client` (Vite on :5173, proxies `/api`).
+Frontend HMR: `npm run dev:client` (Vite on :5173, proxies `/api` → :8787) + `npm run dev` (API on :8787).
+`npm start` serves the production build and the API from one port (:8787). This path exists for one purpose: **verifying your `MONGODB_URI` and the app before/while wiring up Vercel.**
 
 ---
 
@@ -123,9 +97,9 @@ For frontend development with HMR: `npm run dev` (API on :8787) + `npm run dev:c
 | Layer     | Choice |
 |-----------|--------|
 | Frontend  | React 19, React Router 7, framer-motion, lucide-react, hand-rolled SVG charts & CSS design system |
-| Backend   | Express 5 (ESM), zod validation — **same app** locally, in Docker, and as a Vercel function |
+| Backend   | Express 5 (ESM), zod validation — **the same app** locally and as a Vercel function (`api/[...slug].js`) |
 | Storage   | MongoDB via Mongoose 8 — per-tenant documents, string `id` exposed everywhere, atomic counters for bill/purchase numbers, TTL sessions, stock guarded by atomic `$inc` with compensation |
-| Hosting   | Vercel (static SPA + serverless API) or anywhere Node ≥ 20 runs (`Dockerfile`, `docker-compose.yml`) |
+| Hosting   | Vercel — static SPA (`dist/`) + serverless API (`api/[...slug].js`), MongoDB Atlas for data |
 | Tests     | `node --test` — billing math unit tests + API route-table/auth tests (no DB) · `tests/smoke.mjs` renders every route in jsdom against a live server |
 
 ### Scripts
@@ -134,7 +108,7 @@ For frontend development with HMR: `npm run dev` (API on :8787) + `npm run dev:c
 npm run dev           # API server (+ serves dist/ if built), .env auto-loaded
 npm run dev:client    # Vite HMR on :5173, proxies /api → :8787
 npm run build         # production SPA build → dist/
-npm start             # serve API + SPA on :8787
+npm start             # serve API + SPA on :8787 (local verification)
 npm test              # unit + API-surface tests (no database required)
 npm run test:smoke    # render every route against a running server (needs MONGODB_URI)
 ```
@@ -145,7 +119,7 @@ npm run test:smoke    # render every route against a running server (needs MONGO
 |-------------------|----------|------------------------------------|---------|
 | `MONGODB_URI`     | yes (prod) | `mongodb://127.0.0.1:27017/shopdesk` | MongoDB connection string |
 | `MONGODB_MAX_POOL`| no       | `5`                                | pool size per serverless instance |
-| `PORT`            | no       | `8787`                             | local/self-host port |
+| `PORT`            | no       | `8787`                             | local verification port |
 
 ### API sketch
 
@@ -170,10 +144,10 @@ GET  /api/backup · POST /api/restore · GET /api/search (⌘K) · GET /api/pay-
 
 ```
 api/[...slug].js   Vercel serverless entry (wraps the Express app, cached Mongo connection)
-server/            app.js (routes) · index.js (self-hosted entry) · db.js (models) · auth.js · reset.js · billing.js
+server/            app.js (routes) · index.js (local verification entry) · db.js (models) · auth.js · reset.js · billing.js
 src/               React SPA (store, api client, pages, components, design system, WebAudio sound kit)
 tests/             billing unit tests · API surface tests · jsdom smoke runner
-vercel.json        framework config + SPA fallback   ·   Dockerfile · docker-compose.yml
+vercel.json        framework config + SPA fallback + security headers (no Docker — Vercel only)
 ```
 
 ### Operational notes & honest caveats
@@ -195,4 +169,4 @@ vercel.json        framework config + SPA fallback   ·   Dockerfile · docker-c
 - WhatsApp bill sharing
 - Offline-first PWA mode for billing counters
 
-shopdesk v3.0 — the whole shop on one desk, hosted anywhere. No demo crutches, just your business.
+shopdesk v3.1 — the whole shop on one desk, Vercel serverless + MongoDB end to end.
