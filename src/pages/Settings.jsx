@@ -1,7 +1,8 @@
 // shopdesk — settings: business, billing, account, backup
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Store, ReceiptText, ShieldCheck, Save, Download, Upload, RotateCcw, Lock, KeyRound, UserRound, Building2, TriangleAlert, Trash2, BadgeCheck,
+  Store, ReceiptText, ShieldCheck, Save, Download, Upload, Lock, KeyRound, UserRound, Building2, TriangleAlert, Trash2, BadgeCheck,
+  Monitor, Moon, Sun, Sparkles, Volume2, VolumeX, RotateCw, Wand2,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { CURRENCIES } from '../api.js';
@@ -9,7 +10,7 @@ import { useApp } from '../store.jsx';
 import { useToast, Modal } from '../components/ui.jsx';
 
 export default function Settings() {
-  const { user, business, refreshBusiness } = useApp();
+  const { user, business, refreshBusiness, appearance, setAppearance, resetAppearance, play } = useApp();
   const toast = useToast();
   const isAdmin = user?.role === 'admin';
 
@@ -29,7 +30,7 @@ export default function Settings() {
   const [restoreFile, setRestoreFile] = useState(null);
   const [restorePayload, setRestorePayload] = useState(null);
   const [restoring, setRestoring] = useState(false);
-  const [confirmAction, setConfirmAction] = useState(null); // 'sample' | 'clear'
+  const [confirmAction, setConfirmAction] = useState(null); // 'clear'
   const [resetting, setResetting] = useState(false);
 
   useEffect(() => {
@@ -118,7 +119,8 @@ export default function Settings() {
   const doAction = async (action, doneMsg) => {
     setResetting(true);
     try {
-      await api(action === 'sample' ? '/settings/load-sample' : '/settings/clear-data', { method: 'POST' });
+      await api('/settings/clear-data', { method: 'POST' });
+      play('remove');
       toast.success(doneMsg[0], doneMsg[1]);
       setTimeout(() => window.location.reload(), 700);
     } catch (err) {
@@ -153,12 +155,104 @@ export default function Settings() {
 
       {adminLock}
 
+      {/* ============ appearance & feel ============ */}
+      <div className="card card-pad section-gap" style={{ marginTop: 0 }}>
+        <div className="card-title"><span style={{ display: 'flex', alignItems: 'center', gap: 10 }}><Wand2 size={17} color="var(--lime)" /> Appearance &amp; feel</span><small>saved on this device</small></div>
+        <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>Every switch here takes effect instantly and is remembered on this device. Nothing is locked in — retune it whenever the mood changes.</p>
+
+        {/* theme */}
+        <div className="field" style={{ marginBottom: 16 }}>
+          <label id="ap-theme-label">Theme</label>
+          <div className="seg" role="group" aria-labelledby="ap-theme-label" style={{ maxWidth: 420 }}>
+            {[['system', 'System', Monitor], ['dark', 'Dark', Moon], ['light', 'Light', Sun]].map(([value, label, Icon]) => (
+              <button key={value} type="button" className={`seg-item${appearance.theme === value ? ' active' : ''}`}
+                aria-pressed={appearance.theme === value}
+                onClick={() => { setAppearance({ theme: value }); play('tab'); }}>
+                <Icon size={14} style={{ marginRight: 6, verticalAlign: '-2px' }} />{label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* accent */}
+        <div className="field" style={{ marginBottom: 16 }}>
+          <label>Accent</label>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            {[
+              ['lime', '#b7f04f', '#4d7c0f'],
+              ['amber', '#fbbf24', '#b45309'],
+              ['violet', '#c4b5fd', '#6d28d9'],
+              ['cyan', '#67e8f9', '#0e7490'],
+              ['rose', '#fda4af', '#be123d'],
+            ].map(([name, darkSwatch, lightSwatch]) => (
+              <button key={name} type="button" onClick={() => { setAppearance({ accent: name }); play('tab'); }}
+                aria-label={`Accent ${name}`} aria-pressed={appearance.accent === name}
+                style={{
+                  width: 40, height: 40, borderRadius: 12, cursor: 'pointer',
+                  border: appearance.accent === name ? '2px solid var(--text)' : '2px solid transparent',
+                  outline: appearance.accent === name ? '2px solid var(--lime)' : 'none',
+                  background: `linear-gradient(135deg, ${darkSwatch} 0 50%, ${lightSwatch} 50% 100%)`,
+                  boxShadow: '0 4px 14px rgba(0,0,0,.35)', transition: 'transform .18s, box-shadow .18s',
+                }} />
+            ))}
+          </div>
+        </div>
+
+        <div className="form-grid" style={{ alignItems: 'start' }}>
+          {/* density */}
+          <div className="field">
+            <label id="ap-density-label">Density</label>
+            <div className="seg" role="group" aria-labelledby="ap-density-label">
+              {[['comfortable', 'Comfortable'], ['compact', 'Compact']].map(([value, label]) => (
+                <button key={value} type="button" className={`seg-item${appearance.density === value ? ' active' : ''}`}
+                  aria-pressed={appearance.density === value}
+                  onClick={() => { setAppearance({ density: value }); play('tab'); }}>{label}</button>
+              ))}
+            </div>
+          </div>
+
+          {/* motion */}
+          <div className="field">
+            <label id="ap-motion-label">Motion</label>
+            <div className="seg" role="group" aria-labelledby="ap-motion-label">
+              {[['full', 'Full motion'], ['reduced', 'Reduced']].map(([value, label]) => (
+                <button key={value} type="button" className={`seg-item${appearance.motion === value ? ' active' : ''}`}
+                  aria-pressed={appearance.motion === value}
+                  onClick={() => { setAppearance({ motion: value }); play('tab'); }}>{label}</button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* sounds */}
+        <div className="field" style={{ marginBottom: 6 }}>
+          <label id="ap-sound-label">Interface sounds</label>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <button type="button" role="switch" aria-checked={appearance.sounds} aria-labelledby="ap-sound-label"
+              className={`toggle${appearance.sounds ? ' on' : ''}`}
+              onClick={() => { setAppearance({ sounds: !appearance.sounds }); if (!appearance.sounds) setTimeout(() => play('success'), 60); }}>
+              <span className="knob" />
+            </button>
+            {appearance.sounds ? <Volume2 size={16} color="var(--lime)" /> : <VolumeX size={16} color="var(--muted)" />}
+            <input type="range" min="0" max="100" step="5" value={Math.round(appearance.volume * 100)}
+              aria-label="Sound volume"
+              disabled={!appearance.sounds}
+              onChange={(e) => setAppearance({ volume: Number(e.target.value) / 100 })}
+              style={{ width: 180, accentColor: 'var(--lime)', cursor: 'pointer' }} />
+            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--muted)', minWidth: 34 }}>{Math.round(appearance.volume * 100)}%</span>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={!appearance.sounds} onClick={() => play('success')}><Sparkles size={13} /> Test chime</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => { resetAppearance(); play('undo'); }}><RotateCw size={13} /> Reset all</button>
+          </div>
+        </div>
+      </div>
+
+
       {/* ============ business profile ============ */}
       <form id="business-form" onSubmit={saveBusiness} className="card card-pad section-gap" style={{ marginTop: 0 }}>
         <div className="card-title"><span style={{ display: 'flex', alignItems: 'center', gap: 10 }}><Building2 size={17} color="var(--lime)" /> Business profile</span><small>prints on every bill</small></div>
         <div className="form-grid">
           <div className="field span-2"><label htmlFor="b-name">Business name</label>
-            <input id="b-name" className="input" disabled={!isAdmin} value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="Shivam General Store" /></div>
+            <input id="b-name" className="input" disabled={!isAdmin} value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="e.g. Sharma Stores" /></div>
           <div className="field"><label htmlFor="b-owner">Owner / proprietor</label>
             <input id="b-owner" className="input" disabled={!isAdmin} value={form.owner_name} onChange={(e) => set('owner_name', e.target.value)} /></div>
           <div className="field"><label htmlFor="b-phone">Phone</label>
@@ -241,9 +335,8 @@ export default function Settings() {
           </div>
           <div className="divider" />
           <div className="card-title" style={{ fontSize: 12, marginTop: 4 }}><span style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--rose)' }}><TriangleAlert size={14} /> Danger zone</span></div>
-          <p style={{ color: 'var(--muted)', fontSize: 11.5, marginTop: 0 }}>Replace everything in <b>this workspace</b> — useful for demos and fresh starts. Your sign-in and business profile are kept.</p>
+          <p style={{ color: 'var(--muted)', fontSize: 11.5, marginTop: 0 }}>Wipe every bill, product, customer, purchase and expense in <b>this workspace</b> — a clean slate for a new season. Your sign-in and business profile are kept.</p>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button className="btn btn-ghost btn-sm" disabled={!isAdmin} onClick={() => setConfirmAction('sample')}><RotateCcw size={13} /> Load sample shop</button>
             <button className="btn btn-danger btn-sm" disabled={!isAdmin} onClick={() => setConfirmAction('clear')}><Trash2 size={13} /> Clear all data</button>
           </div>
         </div>
@@ -261,18 +354,14 @@ export default function Settings() {
 
       {/* ============ danger-zone confirm ============ */}
       <Modal open={!!confirmAction} onClose={() => setConfirmAction(null)}
-        title={confirmAction === 'sample' ? 'Load the sample shop?' : 'Clear all workspace data?'}
+        title="Clear all workspace data?"
         footer={<>
           <button className="btn btn-ghost" onClick={() => setConfirmAction(null)}>Keep my data</button>
-          <button className="btn btn-danger" onClick={() => doAction(confirmAction, confirmAction === 'sample'
-            ? ['Sample shop loaded', '924 bills of sample history restored.']
-            : ['Workspace cleared', 'Every bill, product and customer was deleted.'])} disabled={resetting}>
-            {resetting ? <span className="spinner light" /> : confirmAction === 'sample' ? <><RotateCcw size={14} /> Wipe & load sample</> : <><Trash2 size={14} /> Delete everything</>}
+          <button className="btn btn-danger" onClick={() => doAction(confirmAction, ['Workspace cleared', 'Every bill, product and customer was deleted.'])} disabled={resetting}>
+            {resetting ? <span className="spinner light" /> : <><Trash2 size={14} /> Delete everything</>}
           </button>
         </>}>
-        <p style={{ color: 'var(--muted)', fontSize: 12.5 }}>{confirmAction === 'sample'
-          ? 'All current bills, products, customers, purchases and expenses in this workspace will be deleted and replaced with the lived-in sample dataset (Shivam General Store).'
-          : 'Every bill, product, customer, supplier, purchase, expense and stock movement in this workspace will be permanently deleted. Your business profile and logins stay.'}</p>
+        <p style={{ color: 'var(--muted)', fontSize: 12.5 }}>Every bill, product, customer, supplier, purchase, expense and stock movement in this workspace will be permanently deleted. Your business profile and logins stay.</p>
       </Modal>
     </div>
   );

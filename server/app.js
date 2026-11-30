@@ -6,12 +6,39 @@ import { z } from 'zod';
 import QRCode from 'qrcode';
 import { models, round2, fmtDateTime, nowLocal, isoDate, dayRange, rangeBounds, nextCounter, isValidId, asId } from './db.js';
 import { attachUser, requireAuth, requireAdmin, hashPassword, verifyPassword, createSession, destroySession, sessionCookie, clearSessionCookie, COOKIE } from './auth.js';
-import { clearBusinessData, seedBusinessData } from './seed.js';
+import { clearBusinessData } from './reset.js';
 import { computeLine, invoiceStatus, gstSplit } from './billing.js';
 
 export const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', true); // Vercel / proxies set x-forwarded-proto
+
+// baseline security headers — API responses and the self-hosted SPA alike
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com",
+  "img-src 'self' data: blob:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+app.use((req, res, next) => {
+  res.setHeader('Content-Security-Policy', CSP);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), geolocation=(), microphone=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
+    res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
+  }
+  next();
+});
+
 app.use(express.json({ limit: '25mb' })); // headroom for backup restore
 app.use(attachUser);
 
@@ -43,7 +70,18 @@ async function withCategoryInfo(req, products) {
 }
 
 // ============================================================ health
+// liveness — process is up (used by Docker HEALTHCHECK and uptime monitors)
 app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'shopdesk', ts: Date.now() }));
+// readiness — database reachable (use this to verify MONGODB_URI after a deploy)
+app.get('/api/ready', asyncRoute(async (_req, res) => {
+  try {
+    if (!mongoose.connection?.db) throw new Error('not connected');
+    await mongoose.connection.db.admin().ping();
+    res.json({ ok: true, db: 'up', ts: Date.now() });
+  } catch {
+    res.status(503).json({ ok: false, db: 'down', hint: 'Check MONGODB_URI, Atlas Network Access (0.0.0.0/0) and the database user/password.', ts: Date.now() });
+  }
+}));
 
 // ============================================================ auth
 const loginAttempts = new Map(); // ip -> {count, reset}
@@ -87,7 +125,6 @@ const signupSchema = z.object({
   name: z.string().trim().min(2, 'Enter your name.').max(80),
   email: z.string().email('Enter a valid email.').max(160),
   password: z.string().min(8, 'Use at least 8 characters.').max(200),
-  withSampleData: z.boolean().optional().default(true),
 });
 
 app.post('/api/auth/signup', asyncRoute(async (req, res) => {
@@ -114,16 +151,6 @@ app.post('/api/auth/signup', asyncRoute(async (req, res) => {
     await models.Business.deleteOne({ _id: business._id }).catch(() => {});
     if (dup(err)) return res.status(409).json({ error: 'An account with that email already exists. Try signing in.' });
     throw err;
-  }
-
-  // optional sample catalogue so the new workspace feels alive
-  if (d.withSampleData) {
-    try {
-      await seedBusinessData(business._id);
-    } catch (err) {
-      console.error('Sample data seed failed for new workspace:', err);
-      // workspace exists and is usable — report partial success, don't block signup
-    }
   }
 
   res.status(201).json({ user: await signIn(res, user, req), businessId: String(business._id) });
@@ -1123,12 +1150,6 @@ app.put('/api/settings', requireAdmin, asyncRoute(async (req, res) => {
     { new: true, runValidators: true }
   ).lean();
   res.json(L(business));
-}));
-
-// wipe + reseed this workspace with the sample dataset (admin; destructive)
-app.post('/api/settings/load-sample', requireAdmin, asyncRoute(async (req, res) => {
-  const counts = await seedBusinessData(bId(req));
-  res.json({ ok: true, ...counts });
 }));
 
 // wipe all data in this workspace but keep users + business profile (admin; destructive)

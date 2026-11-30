@@ -7,6 +7,7 @@ import {
   Wallet, BarChart3, Settings, Plus, UserPlus, FileDown, Loader2, ScanLine,
 } from 'lucide-react';
 import { api } from '../api.js';
+import { useApp } from '../store.jsx';
 
 const NAV_COMMANDS = [
   { group: 'Go to', label: 'Dashboard', icon: LayoutDashboard, path: '/' },
@@ -42,6 +43,7 @@ export function useCommandPalette() {
 }
 
 export default function CommandPalette({ open, onClose }) {
+  const { play } = useApp();
   const navigate = useNavigate();
   const location = useLocation();
   const [query, setQuery] = useState('');
@@ -88,14 +90,15 @@ export default function CommandPalette({ open, onClose }) {
 
   const activate = useCallback((item) => {
     if (!item) return;
+    play('add');
     if (item.href) { window.location.href = item.href; return; }
     navigate(item.path);
     onClose();
-  }, [navigate, onClose]);
+  }, [navigate, onClose, play]);
 
   const onKeyDown = (e) => {
-    if (e.key === 'ArrowDown') { e.preventDefault(); setActive((v) => (v + 1) % Math.max(1, items.length)); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((v) => (v - 1 + items.length) % Math.max(1, items.length)); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); setActive((v) => (v + 1) % Math.max(1, items.length)); play('tab'); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((v) => (v - 1 + items.length) % Math.max(1, items.length)); play('tab'); }
     else if (e.key === 'Enter') { e.preventDefault(); activate(items[active]); }
     else if (e.key === 'Escape') onClose();
   };
@@ -125,7 +128,7 @@ export default function CommandPalette({ open, onClose }) {
               {items.length === 0 && !loading && (
                 <div style={{ padding: '26px 14px', textAlign: 'center', color: 'var(--muted)', fontSize: 12.5 }}>
                   <ScanLine size={26} style={{ margin: '0 auto 10px', opacity: 0.6 }} />
-                  Nothing matches “{query}”. Try a bill number like INV-0924.
+                  Nothing matches “{query}”. Try a bill number like INV-0042.
                 </div>
               )}
               {groups.map((group) => (

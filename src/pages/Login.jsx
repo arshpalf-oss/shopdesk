@@ -2,7 +2,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Zap, Mail, Lock, Eye, EyeOff, AlertOctagon, ArrowRight, Sparkles, Printer, TrendingUp, ShieldCheck, Store, Pill, Cpu, Croissant, Shirt, Coffee, Wrench, ShoppingBasket, Building2, User, PackageCheck, BadgeCheck } from 'lucide-react';
+import { Zap, Mail, Lock, Eye, EyeOff, AlertOctagon, ArrowRight, Sparkles, Printer, TrendingUp, ShieldCheck, Store, Pill, Cpu, Croissant, Shirt, Coffee, Wrench, ShoppingBasket, Building2, User } from 'lucide-react';
 import { useApp } from '../store.jsx';
 
 const BUSINESS_TYPES = [
@@ -46,7 +46,7 @@ function FloatingReceipt() {
     <div className="float-card receipt-card" aria-hidden="true">
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, borderBottom: '1px dashed var(--line-strong)', paddingBottom: 8, marginBottom: 8 }}>
         <Zap size={13} color="var(--lime)" fill="var(--lime)" />
-        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '.18em', color: 'var(--muted)' }}>GST BILL · INV-0924</span>
+        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '.18em', color: 'var(--muted)' }}>GST BILL · INV-1042</span>
       </div>
       {[
         ['Fortune Oil 1L', '₹137'],
@@ -80,9 +80,8 @@ export default function Login() {
   const [mode, setMode] = useState('signin'); // 'signin' | 'signup'
   const [businessName, setBusinessName] = useState('');
   const [ownerName, setOwnerName] = useState('');
-  const [email, setEmail] = useState('aarav@shopdesk.demo');
-  const [password, setPassword] = useState('demo1234');
-  const [withSampleData, setWithSampleData] = useState(true);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -95,7 +94,7 @@ export default function Login() {
   const switchMode = (next) => {
     setMode(next);
     setError('');
-    if (next === 'signup') { setEmail(''); setPassword(''); } else { setEmail('aarav@shopdesk.demo'); setPassword('demo1234'); }
+    setEmail(''); setPassword('');
   };
 
   const submit = async (e) => {
@@ -105,7 +104,7 @@ export default function Login() {
     setError('');
     try {
       if (mode === 'signup') {
-        await signup({ businessName: businessName.trim(), name: ownerName.trim(), email: email.trim(), password, withSampleData });
+        await signup({ businessName: businessName.trim(), name: ownerName.trim(), email: email.trim(), password });
       } else {
         await login(email.trim(), password);
       }
@@ -116,12 +115,6 @@ export default function Login() {
       setTimeout(() => setShake(false), 600);
       setBusy(false);
     }
-  };
-
-  const fillDemo = (who) => {
-    setEmail(who === 'owner' ? 'aarav@shopdesk.demo' : 'riya@shopdesk.demo');
-    setPassword('demo1234');
-    setError('');
   };
 
   const barcode = useMemo(() => [2, 4, 1.5, 3, 1.5, 2.5, 4, 1.5, 3.5, 1.5, 2, 4.5, 1.5, 3, 1.5, 2.5], []);
@@ -155,9 +148,9 @@ export default function Login() {
         </p>
 
         <div className="hero-stats">
-          <div className="hero-stat"><b>924+</b><span>demo bills loaded</span></div>
-          <div className="hero-stat"><b>₹3.5L</b><span>sample sales history</span></div>
-          <div className="hero-stat"><b>75</b><span>days of live reports</span></div>
+          <div className="hero-stat"><b>100%</b><span>GST-ready invoices</span></div>
+          <div className="hero-stat"><b>Live</b><span>stock &amp; udhaar khata</span></div>
+          <div className="hero-stat"><b>Cloud</b><span>your counter anywhere</span></div>
         </div>
 
         <FloatingReceipt />
@@ -166,7 +159,7 @@ export default function Login() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
             <span style={{ width: 30, height: 30, borderRadius: 10, background: 'rgba(45,212,167,.15)', display: 'grid', placeItems: 'center', color: 'var(--teal)' }}><Printer size={16} /></span>
             <span>
-              <span style={{ fontSize: 10.5, fontWeight: 700, display: 'block' }}>Bill INV-0924 printed</span>
+              <span style={{ fontSize: 10.5, fontWeight: 700, display: 'block' }}>Bill INV-1042 printed</span>
               <span style={{ fontSize: 9, color: 'var(--muted)', fontFamily: 'var(--font-mono)' }}>UPI · ₹681.65 · just now</span>
             </span>
           </div>
@@ -198,17 +191,6 @@ export default function Login() {
             </div>
           )}
 
-          {mode === 'signin' && (
-            <div className="demo-chips">
-              <button type="button" className="demo-chip" onClick={() => fillDemo('owner')}>
-                <span><small>Demo · Owner</small><span>Aarav Sharma</span></span>
-              </button>
-              <button type="button" className="demo-chip" onClick={() => fillDemo('staff')}>
-                <span><small>Demo · Staff</small><span>Riya Verma</span></span>
-              </button>
-            </div>
-          )}
-
           <form onSubmit={submit}>
             {mode === 'signup' && (
               <>
@@ -217,7 +199,7 @@ export default function Login() {
                   <div style={{ position: 'relative' }}>
                     <Building2 size={16} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--muted)' }} />
                     <input id="businessName" className="input" type="text" autoComplete="organization" value={businessName}
-                      onChange={(e) => setBusinessName(e.target.value)} placeholder="e.g. Shivam General Store" required
+                      onChange={(e) => setBusinessName(e.target.value)} placeholder="e.g. Sharma Stores" required
                       style={{ paddingLeft: 38 }} />
                   </div>
                 </div>
@@ -226,7 +208,7 @@ export default function Login() {
                   <div style={{ position: 'relative' }}>
                     <User size={16} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--muted)' }} />
                     <input id="ownerName" className="input" type="text" autoComplete="name" value={ownerName}
-                      onChange={(e) => setOwnerName(e.target.value)} placeholder="e.g. Aarav Sharma" required
+                      onChange={(e) => setOwnerName(e.target.value)} placeholder="e.g. Rohit Verma" required
                       style={{ paddingLeft: 38 }} />
                   </div>
                 </div>
@@ -255,16 +237,6 @@ export default function Login() {
                 </button>
               </div>
             </div>
-            {mode === 'signup' && (
-              <label style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16, padding: '10px 12px', border: '1px solid var(--line)', borderRadius: 12, cursor: 'pointer', background: 'rgba(183,240,79,.04)' }}>
-                <input type="checkbox" checked={withSampleData} onChange={(e) => setWithSampleData(e.target.checked)}
-                  style={{ width: 17, height: 17, accentColor: 'var(--lime)', cursor: 'pointer', flex: 'none' }} />
-                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <PackageCheck size={17} color="var(--lime)" />
-                  <span style={{ fontSize: 12, lineHeight: 1.35 }}><b>Start with a lived-in shop</b><br /><span style={{ color: 'var(--muted)' }}>924 sample bills, 75 days of sales, products &amp; reports — explored in seconds. Optional.</span></span>
-                </span>
-              </label>
-            )}
             <button type="submit" className="btn btn-primary btn-lg" disabled={busy} style={{ width: '100%', justifyContent: 'center' }}>
               {busy
                 ? <span className="spinner" />

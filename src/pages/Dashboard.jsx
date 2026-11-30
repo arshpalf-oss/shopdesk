@@ -89,7 +89,7 @@ export default function Dashboard() {
       <div className="kpi-grid">
         <KpiCard label="Today’s sales" icon={Banknote} value={data.today.sales} format={(v) => money(v, 0)}
           delta={todayDelta} deltaLabel={`vs ${money(data.yesterday.sales, 0)} yesterday · ${data.today.invoices} bills`}
-          iconColor="#b7f04f" iconBg="rgba(183,240,79,.13)" glow="rgba(183,240,79,.35)" delay={0} />
+          iconColor="var(--lime)" iconBg="rgb(var(--lime-rgb) / .13)" glow="rgb(var(--lime-rgb) / .32)" delay={0} />
         <KpiCard label="This month" icon={TrendingUp} value={data.month.sales} format={(v) => money(v, 0)}
           delta={monthDelta} deltaLabel={`vs ${money(data.prevMonthSales, 0)} last month · ${data.month.invoices} bills`}
           iconColor="#5eead4" iconBg="rgba(94,234,212,.12)" glow="rgba(94,234,212,.3)" delay={0.06} />

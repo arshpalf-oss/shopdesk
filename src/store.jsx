@@ -1,6 +1,35 @@
-// shopdesk — app-wide session & business context
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+// shopdesk — app-wide session, business & appearance context
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { api, formatMoney, compactMoney } from './api.js';
+import { playSound } from './sound.js';
+
+const APPEARANCE_KEY = 'shopdesk-appearance';
+export const APPEARANCE_DEFAULTS = {
+  theme: 'system',        // 'dark' | 'light' | 'system'
+  accent: 'lime',         // lime | amber | violet | cyan | rose
+  density: 'comfortable', // comfortable | compact
+  motion: 'full',         // full | reduced
+  sounds: true,           // UI sound effects
+  volume: 0.5,            // 0..1
+};
+
+function loadAppearance() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(APPEARANCE_KEY) || '{}');
+    return { ...APPEARANCE_DEFAULTS, ...saved };
+  } catch {
+    return { ...APPEARANCE_DEFAULTS };
+  }
+}
+
+function resolveTheme(theme) {
+  if (theme !== 'system') return theme;
+  try {
+    return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
 
 const Ctx = createContext(null);
 export const useApp = () => useContext(Ctx);
@@ -8,6 +37,40 @@ export const useApp = () => useContext(Ctx);
 export function AppProvider({ children }) {
   const [user, setUser] = useState(undefined); // undefined = restoring session
   const [business, setBusiness] = useState(null);
+  const [appearance, setAppearanceState] = useState(loadAppearance);
+
+  // apply appearance to <html> and persist it
+  useEffect(() => {
+    const root = document.documentElement;
+    const apply = () => {
+      root.dataset.theme = resolveTheme(appearance.theme);
+      root.dataset.themeChoice = appearance.theme;
+      root.dataset.accent = appearance.accent;
+      root.dataset.density = appearance.density;
+      root.dataset.motion = appearance.motion;
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', root.dataset.theme === 'light' ? '#f3f5fa' : '#060a14');
+    };
+    apply();
+    try { localStorage.setItem(APPEARANCE_KEY, JSON.stringify(appearance)); } catch { /* private mode */ }
+    if (appearance.theme === 'system') {
+      const mq = window.matchMedia('(prefers-color-scheme: light)');
+      mq.addEventListener('change', apply);
+      return () => mq.removeEventListener('change', apply);
+    }
+    return undefined;
+  }, [appearance]);
+
+  const setAppearance = useCallback((patch) => setAppearanceState((a) => ({ ...a, ...patch })), []);
+  const resetAppearance = useCallback(() => setAppearanceState({ ...APPEARANCE_DEFAULTS }), []);
+
+  // every click in the app gets an optional voice; respects the toggle + volume
+  const appearanceRef = useRef(appearance);
+  useEffect(() => { appearanceRef.current = appearance; }, [appearance]);
+  const play = useCallback((name) => {
+    const a = appearanceRef.current;
+    if (a?.sounds) playSound(name, a.volume);
+  }, []);
 
   const refreshBusiness = useCallback(async () => {
     try { setBusiness(await api('/settings')); } catch { /* not signed in yet */ }
@@ -42,8 +105,8 @@ export function AppProvider({ children }) {
   const compact = useCallback((n) => compactMoney(n, currency), [currency]);
 
   const value = useMemo(
-    () => ({ user, business, refreshBusiness, login, signup, logout, currency, money, compact }),
-    [user, business, refreshBusiness, login, signup, logout, currency, money, compact]
+    () => ({ user, business, refreshBusiness, login, signup, logout, currency, money, compact, appearance, setAppearance, resetAppearance, play }),
+    [user, business, refreshBusiness, login, signup, logout, currency, money, compact, appearance, setAppearance, resetAppearance, play]
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

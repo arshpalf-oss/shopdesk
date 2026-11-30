@@ -17,7 +17,7 @@ const CART_KEY = 'shopdesk-cart-v1';
 const round2 = (n) => Math.round(n * 100) / 100;
 
 export default function Billing() {
-  const { business, money } = useApp();
+  const { business, money, play } = useApp();
   const toast = useToast();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -113,6 +113,7 @@ export default function Billing() {
   /* ---------- cart ops ---------- */
   const addToCart = useCallback((product) => {
     if (product.stock <= 0) { toast.error('Out of stock', `“${product.name}” has zero stock. Record a purchase first.`); return; }
+    play('add');
     setCart((prev) => {
       const existing = prev.find((l) => l.product_id === product.id);
       if (existing) {
@@ -121,7 +122,7 @@ export default function Billing() {
       }
       return [...prev, { product_id: product.id, name: product.name, unit: product.unit, price: product.price, cost: product.cost, tax_rate: product.tax_rate, discount: 0, qty: 1, stock: product.stock }];
     });
-  }, [toast]);
+  }, [toast, play]);
 
   const updateQty = (productId, delta) => {
     setCart((prev) => prev.map((l) => {
@@ -130,7 +131,7 @@ export default function Billing() {
       return { ...l, qty: Math.min(qty, l.stock ?? 9999) };
     }).filter((l) => l.qty > 0));
   };
-  const removeLine = (productId) => setCart((prev) => prev.filter((l) => l.product_id !== productId));
+  const removeLine = (productId) => { play('remove'); setCart((prev) => prev.filter((l) => l.product_id !== productId)); };
   const clearCart = () => { setCart([]); setBillDiscount(0); setTendered(''); setNotes(''); setCustomerId(''); };
 
   const onSearchKeyDown = (e) => {
@@ -162,6 +163,7 @@ export default function Billing() {
       setSuccess(invoice);
       clearCart();
       loadProducts();
+      play('pay');
       fireConfetti();
     } catch (err) {
       toast.error('Bill not saved', err.message);

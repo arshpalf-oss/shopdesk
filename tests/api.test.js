@@ -32,7 +32,7 @@ test('app builds and exposes the expected route table', () => {
     'GET /api/expenses', 'POST /api/expenses',
     'GET /api/reports/summary', 'GET /api/reports/export',
     'GET /api/settings', 'PUT /api/settings', 'GET /api/backup', 'POST /api/restore',
-    'POST /api/settings/load-sample', 'POST /api/settings/clear-data',
+    'POST /api/settings/clear-data',
     'GET /api/search', 'GET /api/pay-qr',
   ];
   const missing = required.filter((r) => !paths.has(r));
