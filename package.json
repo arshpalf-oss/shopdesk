@@ -1,6 +1,6 @@
 {
   "name": "shopdesk",
-  "version": "3.0.0",
+  "version": "3.1.1",
   "private": true,
   "type": "module",
   "description": "shopdesk \u2014 Cloud inventory, billing & POS for every business. Sign up, open your counter from anywhere: GST invoices, live stock, udhaar khata, reports. Self-host on Vercel + MongoDB Atlas.",

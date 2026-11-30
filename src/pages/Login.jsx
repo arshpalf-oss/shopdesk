@@ -254,7 +254,7 @@ export default function Login() {
           <div style={{ display: 'flex', justifyContent: 'center', gap: 18, color: 'var(--muted)', fontSize: 10.5 }}>
             <span>GST invoices</span><span>·</span><span>Live stock</span><span>·</span><span>UPI QR on every bill</span><span>·</span><span>JSON backup</span>
           </div>
-          <div className="login-foot">shopdesk v3.0 · cloud edition — your counter, on every device</div>
+          <div className="login-foot">shopdesk v3.1 · cloud edition — your counter, on every device</div>
         </div>
       </div>
     </div>

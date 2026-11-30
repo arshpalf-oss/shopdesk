@@ -4,7 +4,7 @@
 
 shopdesk is a cloud billing + inventory suite for **every kind of business** — kirana stores, pharmacies, electronics shops, bakeries, boutiques, cafes, hardware and wholesale. Full GST tax invoicing, barcode-fast POS, live stock control, udhaar (credit) khata, expense bookkeeping and accountant-ready reports — multi-tenant, signup in a minute, hosted anywhere Node runs.
 
-This is the **v3.0 SaaS edition**: MongoDB + Vercel serverless, one click from this repo to a live deployment. No demo accounts, no pre-baked data — create your workspace and it starts empty, exactly how a fresh shop should.
+This is the **v3.1 SaaS edition**: MongoDB + Vercel serverless, one click from this repo to a live deployment. No demo accounts, no pre-baked data — create your workspace and it starts empty, exactly how a fresh shop should.
 
 ---
 
