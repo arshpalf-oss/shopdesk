@@ -1,5 +1,5 @@
 // shopdesk — API application (Express). Business logic is identical for
-// local dev, Docker and Vercel serverless; the entry point decides how to serve.
+// local verification and Vercel serverless; the entry point decides how to serve.
 import express from 'express';
 import mongoose from 'mongoose';
 import { z } from 'zod';
@@ -70,7 +70,7 @@ async function withCategoryInfo(req, products) {
 }
 
 // ============================================================ health
-// liveness — process is up (used by Docker HEALTHCHECK and uptime monitors)
+// liveness — process is up (used by uptime monitors and platform probes)
 app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'shopdesk', ts: Date.now() }));
 // readiness — database reachable (use this to verify MONGODB_URI after a deploy)
 app.get('/api/ready', asyncRoute(async (_req, res) => {
