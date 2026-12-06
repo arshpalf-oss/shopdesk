@@ -1,17 +1,16 @@
-// shopdesk — API application (Express). Business logic is identical for
-// local verification and Vercel serverless; the entry point decides how to serve.
+// shopdesk — API application (Express + SQLite). Runs fully on this machine:
+// no network, no cloud database. Entry points: electron/main.cjs (desktop) or server/index.js (dev/browser).
 import express from 'express';
-import mongoose from 'mongoose';
 import { z } from 'zod';
 import QRCode from 'qrcode';
-import { models, round2, fmtDateTime, nowLocal, isoDate, dayRange, rangeBounds, nextCounter, isValidId, asId } from './db.js';
+import { db, newId, round2, fmtDateTime, nowLocal, isoDate, dayRange, rangeBounds, nextCounter, isValidId, asId, ser, serAll, likeTerm } from './db.js';
 import { attachUser, requireAuth, requireAdmin, hashPassword, verifyPassword, createSession, destroySession, sessionCookie, clearSessionCookie, COOKIE } from './auth.js';
 import { clearBusinessData } from './reset.js';
 import { computeLine, invoiceStatus, gstSplit } from './billing.js';
 
 export const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', true); // Vercel / proxies set x-forwarded-proto
+app.set('trust proxy', true); // proxies set x-forwarded-proto; locally this is a no-op
 
 // baseline security headers — API responses and the self-hosted SPA alike
 const CSP = [
@@ -44,42 +43,35 @@ app.use(attachUser);
 
 const httpError = (status, message) => Object.assign(new Error(message), { status, expose: true });
 const asyncRoute = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
-const dup = (err) => err?.code === 11000 || String(err?.message || '').includes('E11000');
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const J = (doc) => (doc ? doc.toJSON() : null);
-const JAll = (docs) => docs.map((d) => d.toJSON());
+const escapeSearch = (s) => escapeRegExp(String(s || '').trim());
+const parseLocalDay = (iso) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); };
 const bId = (req) => req.businessId;
-const L = (doc) => {
-  if (!doc) return doc;
-  const { _id, __v, businessId, ...rest } = doc;
-  const out = { ...rest, id: String(_id) };
-  if (out.category_id != null) out.category_id = String(out.category_id);
-  return out;
-};
-const LAll = (docs) => docs.map(L);
+const isDup = (err) => err?.code === 'SQLITE_CONSTRAINT_UNIQUE' || String(err?.message || '').includes('UNIQUE');
+const L = (row) => ser(row);
+const LAll = (rows) => serAll(rows);
 
-// attach a category name/color (left-join equivalent) to product docs
-async function withCategoryInfo(req, products) {
-  const categories = await models.Category.find({ businessId: bId(req) }).lean();
-  const byId = new Map(categories.map((c) => [String(c._id), c]));
+// attach a category name/color (join) to product rows
+function withCategoryInfo(req, products) {
+  const cats = db.prepare('SELECT id, name, color FROM categories WHERE business_id = ?').all(bId(req));
+  const byId = new Map(cats.map((c) => [c.id, c]));
   return products.map((p) => ({
-    ...L(p),
-    category_name: p.category_id ? byId.get(String(p.category_id))?.name || null : null,
-    category_color: p.category_id ? byId.get(String(p.category_id))?.color || null : null,
+    ...ser(p),
+    category_name: p.category_id ? byId.get(p.category_id)?.name || null : null,
+    category_color: p.category_id ? byId.get(p.category_id)?.color || null : null,
   }));
 }
 
 // ============================================================ health
-// liveness — process is up (used by uptime monitors and platform probes)
+// liveness — process is up
 app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'shopdesk', ts: Date.now() }));
-// readiness — database reachable (use this to verify MONGODB_URI after a deploy)
+// readiness — database reachable (the local SQLite file opens and answers)
 app.get('/api/ready', asyncRoute(async (_req, res) => {
   try {
-    if (!mongoose.connection?.db) throw new Error('not connected');
-    await mongoose.connection.db.admin().ping();
+    db.prepare('SELECT 1').get();
     res.json({ ok: true, db: 'up', ts: Date.now() });
   } catch {
-    res.status(503).json({ ok: false, db: 'down', hint: 'Check MONGODB_URI, Atlas Network Access (0.0.0.0/0) and the database user/password.', ts: Date.now() });
+    res.status(503).json({ ok: false, db: 'down', hint: 'The local database file could not be opened. Check that the app can write to its data folder.', ts: Date.now() });
   }
 }));
 
@@ -101,11 +93,11 @@ const credsSchema = z.object({
   password: z.string().min(1).max(200),
 });
 
-async function signIn(res, user, req) {
-  const token = await createSession(user);
+function signIn(res, user, req) {
+  const token = createSession(user);
   const secure = req.headers['x-forwarded-proto'] === 'https' || req.secure || req.protocol === 'https';
   res.setHeader('Set-Cookie', sessionCookie(token, secure));
-  return { id: String(user._id), name: user.name, email: user.email, role: user.role, businessId: String(user.businessId) };
+  return { id: user.id, name: user.name, email: user.email, role: user.role, businessId: user.business_id };
 }
 
 app.post('/api/auth/login', asyncRoute(async (req, res) => {
@@ -113,11 +105,11 @@ app.post('/api/auth/login', asyncRoute(async (req, res) => {
   if (!loginRateLimitOk(ip)) return res.status(429).json({ error: 'Too many attempts. Try again in a few minutes.' });
   const parsed = credsSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Enter a valid email and password.' });
-  const user = await models.User.findOne({ email: parsed.data.email.toLowerCase().trim() });
+  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(parsed.data.email.toLowerCase().trim());
   if (!user || !verifyPassword(parsed.data.password, user.password_hash)) {
     return res.status(401).json({ error: 'Wrong email or password.' });
   }
-  res.json({ user: await signIn(res, user, req) });
+  res.json({ user: signIn(res, user, req) });
 }));
 
 const signupSchema = z.object({
@@ -132,32 +124,32 @@ app.post('/api/auth/signup', asyncRoute(async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: parsed.error?.issues?.[0]?.message || 'Check the form.' });
   const d = parsed.data;
   const email = d.email.toLowerCase().trim();
-  const exists = await models.User.findOne({ email }).lean();
+  const exists = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
   if (exists) return res.status(409).json({ error: 'An account with that email already exists. Try signing in.' });
 
-  const business = await models.Business.create({
-    name: d.businessName.trim(),
-    owner_name: d.name.trim(),
-    email,
-    invoice_prefix: 'INV',
-    purchase_prefix: 'PUR',
-    plan: 'trial',
-    trial_ends_at: new Date(Date.now() + 14 * 86400 * 1000),
-  });
   let user;
   try {
-    user = await models.User.create({ businessId: business._id, name: d.name.trim(), email, password_hash: hashPassword(d.password), role: 'admin' });
+    user = db.transaction(() => {
+      const businessId = newId();
+      db.prepare(`INSERT INTO businesses (id, name, owner_name, email, invoice_prefix, purchase_prefix, plan, trial_ends_at, created_at)
+                  VALUES (?, ?, ?, ?, 'INV', 'PUR', 'trial', ?, ?)`)
+        .run(businessId, d.businessName.trim(), d.name.trim(), email, new Date(Date.now() + 14 * 86400 * 1000).toISOString(), nowLocal());
+      const userId = newId();
+      db.prepare(`INSERT INTO users (id, business_id, name, email, password_hash, role, created_at)
+                  VALUES (?, ?, ?, ?, ?, 'admin', ?)`)
+        .run(userId, businessId, d.name.trim(), email, hashPassword(d.password), nowLocal());
+      return { id: userId, business_id: businessId, name: d.name.trim(), email, role: 'admin' };
+    })();
   } catch (err) {
-    await models.Business.deleteOne({ _id: business._id }).catch(() => {});
-    if (dup(err)) return res.status(409).json({ error: 'An account with that email already exists. Try signing in.' });
+    if (isDup(err)) return res.status(409).json({ error: 'An account with that email already exists. Try signing in.' });
     throw err;
   }
 
-  res.status(201).json({ user: await signIn(res, user, req), businessId: String(business._id) });
+  res.status(201).json({ user: signIn(res, user, req), businessId: user.business_id });
 }));
 
 app.post('/api/auth/logout', asyncRoute(async (req, res) => {
-  if (req.sessionToken) await destroySession(req.sessionToken).catch(() => {});
+  if (req.sessionToken) { try { destroySession(req.sessionToken); } catch { /* already gone */ } }
   res.setHeader('Set-Cookie', clearSessionCookie());
   res.json({ ok: true });
 }));
@@ -169,35 +161,28 @@ app.get('/api/auth/me', (req, res) => {
 app.put('/api/auth/profile', requireAuth, asyncRoute(async (req, res) => {
   const parsed = z.object({ name: z.string().trim().min(2).max(80) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Enter a valid name.' });
-  await models.User.updateOne({ _id: asId(req.user.id) }, { $set: { name: parsed.data.name } });
+  db.prepare('UPDATE users SET name = ? WHERE id = ?').run(parsed.data.name, req.user.id);
   res.json({ user: { ...req.user, name: parsed.data.name } });
 }));
 
 app.post('/api/auth/change-password', requireAuth, asyncRoute(async (req, res) => {
   const parsed = z.object({ current: z.string().min(1), next: z.string().min(8, 'Use at least 8 characters.').max(200) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error?.issues?.[0]?.message || 'Check the password fields.' });
-  const user = await models.User.findById(asId(req.user.id));
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
   if (!verifyPassword(parsed.data.current, user.password_hash)) return res.status(400).json({ error: 'Current password is wrong.' });
-  user.password_hash = hashPassword(parsed.data.next);
-  await user.save();
+  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(parsed.data.next), user.id);
   res.json({ ok: true });
 }));
 
 // ============================================================ dashboard
-async function sumInvoices(match) {
-  const rows = await models.Invoice.aggregate([
-    { $match: match },
-    { $group: { _id: null, sales: { $sum: '$grand_total' }, invoices: { $sum: 1 } } },
-  ]);
-  return rows[0] || { sales: 0, invoices: 0 };
-}
+const invoiceSum = (id, where, params) =>
+  db.prepare(`SELECT COALESCE(SUM(grand_total),0) AS sales, COUNT(*) AS invoices FROM invoices WHERE business_id = ? ${where}`).get(id, ...params);
 
 app.get('/api/dashboard', requireAuth, asyncRoute(async (req, res) => {
   const today = isoDate(new Date());
   const y = new Date(); y.setDate(y.getDate() - 1);
   const yesterday = isoDate(y);
-  const monthStart = `${today.slice(0, 8)}01`;
-  const monthStartStamp = `${monthStart} 00:00:00`;
+  const monthStartStamp = `${today.slice(0, 8)}01 00:00:00`;
   const py = new Date(); py.setMonth(py.getMonth() - 1);
   const prevMonthStart = isoDate(new Date(py.getFullYear(), py.getMonth(), 1));
   const prevMonthEnd = isoDate(new Date(py.getFullYear(), py.getMonth() + 1, 0));
@@ -208,83 +193,55 @@ app.get('/api/dashboard', requireAuth, asyncRoute(async (req, res) => {
   const last30From = isoDate(last30);
 
   const id = bId(req);
-  const [todayStats, yStats, monthStats, prevMonth, monthExpenses, outstandingAgg, stockAgg] = await Promise.all([
-    sumInvoices({ businessId: id, date: { $gte: todayRange.start, $lt: todayRange.end } }),
-    sumInvoices({ businessId: id, date: { $gte: yRange.start, $lt: yRange.end } }),
-    sumInvoices({ businessId: id, date: { $gte: monthStartStamp } }),
-    sumInvoices({ businessId: id, date: { $gte: prevRange.start, $lte: prevRange.end } }),
-    models.Expense.aggregate([
-      { $match: { businessId: id, date: { $gte: monthStartStamp } } },
-      { $group: { _id: null, total: { $sum: '$amount' } } },
-    ]),
-    models.Invoice.aggregate([
-      { $match: { businessId: id, status: { $ne: 'paid' } } },
-      { $group: { _id: null, total: { $sum: { $subtract: ['$grand_total', '$paid'] } }, n: { $sum: 1 } } },
-    ]),
-    models.Product.aggregate([
-      { $match: { businessId: id } },
-      { $group: { _id: null, value: { $sum: { $multiply: ['$stock', '$cost'] } }, units: { $sum: 1 } } },
-    ]),
-  ]);
+  const todayStats = invoiceSum(id, 'AND date >= ? AND date < ?', [todayRange.start, todayRange.end]);
+  const yStats = invoiceSum(id, 'AND date >= ? AND date < ?', [yRange.start, yRange.end]);
+  const monthStats = invoiceSum(id, 'AND date >= ?', [monthStartStamp]);
+  const prevMonth = invoiceSum(id, 'AND date >= ? AND date <= ?', [prevRange.start, prevRange.end]);
+  const monthExpenses = db.prepare('SELECT COALESCE(SUM(amount),0) AS total FROM expenses WHERE business_id = ? AND date >= ?').get(id, monthStartStamp);
+  const outstandingAgg = db.prepare(`SELECT COALESCE(SUM(grand_total - paid),0) AS total, COUNT(*) AS n FROM invoices WHERE business_id = ? AND status != 'paid'`).get(id);
+  const stockAgg = db.prepare('SELECT COALESCE(SUM(stock * cost),0) AS value, COUNT(*) AS units FROM products WHERE business_id = ?').get(id);
+  const todayItems = db.prepare('SELECT COALESCE(SUM(qty),0) AS qty FROM invoice_items WHERE business_id = ? AND date >= ? AND date < ?').get(id, todayRange.start, todayRange.end);
 
-  const todayItems = await models.InvoiceItem.aggregate([
-    { $match: { businessId: id, date: { $gte: todayRange.start, $lt: todayRange.end } } },
-    { $group: { _id: null, qty: { $sum: '$qty' } } },
-  ]);
+  const lowStockDocs = db.prepare('SELECT * FROM products WHERE business_id = ? AND stock <= reorder_level ORDER BY stock ASC LIMIT 8').all(id);
+  const lowStock = withCategoryInfo(req, lowStockDocs);
+  const lowStockCount = db.prepare('SELECT COUNT(*) AS n FROM products WHERE business_id = ? AND stock <= reorder_level').get(id).n;
 
-  const lowStockDocs = await models.Product.find({ businessId: id, $expr: { $lte: ['$stock', '$reorder_level'] } })
-    .sort({ stock: 1 }).limit(8).lean();
-  const lowStock = await withCategoryInfo(req, lowStockDocs);
-  const lowStockCount = await models.Product.countDocuments({ businessId: id, $expr: { $lte: ['$stock', '$reorder_level'] } });
+  const topProducts = db.prepare(`SELECT name, SUM(qty) AS qty, SUM(line_total) AS revenue
+    FROM invoice_items WHERE business_id = ? AND date >= ? GROUP BY name ORDER BY qty DESC LIMIT 6`)
+    .all(id, `${last30From} 00:00:00`)
+    .map((r) => ({ name: r.name, qty: round2(r.qty), revenue: round2(r.revenue) }));
 
-  const topProducts = await models.InvoiceItem.aggregate([
-    { $match: { businessId: id, date: { $gte: `${last30From} 00:00:00` } } },
-    { $group: { _id: '$name', qty: { $sum: '$qty' }, revenue: { $sum: '$line_total' } } },
-    { $sort: { qty: -1 } },
-    { $limit: 6 },
-    { $project: { _id: 0, name: '$_id', qty: 1, revenue: 1 } },
-  ]);
+  const recentInvoices = serAll(db.prepare('SELECT invoice_no, customer_name, grand_total, paid, status, payment_method, date FROM invoices WHERE business_id = ? ORDER BY seq DESC LIMIT 6').all(id));
+  const ticker = serAll(db.prepare('SELECT invoice_no, customer_name, grand_total, payment_method, date FROM invoices WHERE business_id = ? ORDER BY seq DESC LIMIT 10').all(id));
 
-  const recentInvoices = JAll(await models.Invoice.find({ businessId: id }).sort({ _id: -1 }).limit(6)
-    .select('invoice_no customer_name grand_total paid status payment_method date'));
-  const ticker = JAll(await models.Invoice.find({ businessId: id }).sort({ _id: -1 }).limit(10)
-    .select('invoice_no customer_name grand_total payment_method date'));
-
-  const salesByDayRows = await models.Invoice.aggregate([
-    { $match: { businessId: id, date: { $gte: `${last30From} 00:00:00` } } },
-    { $group: { _id: { $substr: ['$date', 0, 10] }, total: { $sum: '$grand_total' }, invoices: { $sum: 1 } } },
-  ]);
+  const salesByDayRows = db.prepare(`SELECT substr(date, 1, 10) AS day, SUM(grand_total) AS total, COUNT(*) AS invoices
+    FROM invoices WHERE business_id = ? AND date >= ? GROUP BY day`).all(id, `${last30From} 00:00:00`);
   const series = [];
   for (let i = 29; i >= 0; i--) {
     const d = new Date(); d.setDate(d.getDate() - i);
     const key = isoDate(d);
-    const found = salesByDayRows.find((r) => r._id === key);
+    const found = salesByDayRows.find((r) => r.day === key);
     series.push({ day: key, total: found ? round2(found.total) : 0, invoices: found ? found.invoices : 0 });
   }
 
-  const paymentModes = (await models.Invoice.aggregate([
-    { $match: { businessId: id, date: { $gte: monthStartStamp } } },
-    { $group: { _id: '$payment_method', total: { $sum: '$grand_total' }, n: { $sum: 1 } } },
-    { $sort: { total: -1 } },
-  ])).map((p) => ({ method: p._id, total: round2(p.total), n: p.n }));
+  const paymentModes = db.prepare(`SELECT payment_method AS method, SUM(grand_total) AS total, COUNT(*) AS n
+    FROM invoices WHERE business_id = ? AND date >= ? GROUP BY payment_method ORDER BY total DESC`)
+    .all(id, monthStartStamp).map((p) => ({ method: p.method, total: round2(p.total), n: p.n }));
 
-  const profitAgg = await models.InvoiceItem.aggregate([
-    { $match: { businessId: id, date: { $gte: monthStartStamp } } },
-    { $group: { _id: null, profit: { $sum: { $subtract: ['$taxable', { $multiply: ['$qty', '$cost'] }] } } } },
-  ]);
+  const profitAgg = db.prepare('SELECT COALESCE(SUM(taxable - qty * cost),0) AS profit FROM invoice_items WHERE business_id = ? AND date >= ?').get(id, monthStartStamp);
 
-  const expensesTotal = round2(monthExpenses[0]?.total || 0);
+  const expensesTotal = round2(monthExpenses.total);
   res.json({
-    today: { sales: round2(todayStats.sales), invoices: todayStats.invoices, items: round2(todayItems[0]?.qty || 0) },
+    today: { sales: round2(todayStats.sales), invoices: todayStats.invoices, items: round2(todayItems.qty) },
     yesterday: { sales: round2(yStats.sales), invoices: yStats.invoices },
     month: {
       sales: round2(monthStats.sales), invoices: monthStats.invoices,
       expenses: expensesTotal,
-      profit: round2((profitAgg[0]?.profit || 0) - expensesTotal),
+      profit: round2(profitAgg.profit - expensesTotal),
     },
     prevMonthSales: round2(prevMonth.sales),
-    outstanding: { total: round2(outstandingAgg[0]?.total || 0), invoices: outstandingAgg[0]?.n || 0 },
-    stockValue: round2(stockAgg[0]?.value || 0),
+    outstanding: { total: round2(outstandingAgg.total), invoices: outstandingAgg.n },
+    stockValue: round2(stockAgg.value),
     lowStock,
     lowStockCount,
     topProducts,
@@ -312,17 +269,19 @@ const productSchema = z.object({
 
 app.get('/api/products', requireAuth, asyncRoute(async (req, res) => {
   const { q: search, category_id, stock, sort } = req.query;
-  const filter = { businessId: bId(req) };
+  const where = ['business_id = ?'];
+  const params = [bId(req)];
   if (search) {
-    const rx = new RegExp(escapeRegExp(String(search).trim()), 'i');
-    filter.$or = [{ name: rx }, { sku: rx }, { barcode: rx }];
+    const term = likeTerm(escapeSearch(search));
+    where.push("(lower(name) LIKE lower(?) ESCAPE '\\' OR lower(sku) LIKE lower(?) ESCAPE '\\' OR lower(barcode) LIKE lower(?) ESCAPE '\\')");
+    params.push(term, term, term);
   }
-  if (category_id && isValidId(category_id)) filter.category_id = asId(category_id);
-  if (stock === 'low') filter.$expr = { $and: [{ $gt: ['$stock', 0] }, { $lte: ['$stock', '$reorder_level'] }] };
-  if (stock === 'out') filter.stock = { $lte: 0 };
-  const order = sort === 'price' ? { price: -1 } : sort === 'stock' ? { stock: 1 } : { name: 1 };
-  const docs = await models.Product.find(filter).sort(order).lean();
-  res.json(await withCategoryInfo(req, docs));
+  if (category_id && isValidId(category_id)) { where.push('category_id = ?'); params.push(category_id); }
+  if (stock === 'low') where.push('stock > 0 AND stock <= reorder_level');
+  if (stock === 'out') where.push('stock <= 0');
+  const order = sort === 'price' ? 'price DESC' : sort === 'stock' ? 'stock ASC' : 'name ASC';
+  const docs = db.prepare(`SELECT * FROM products WHERE ${where.join(' AND ')} ORDER BY ${order}`).all(...params);
+  res.json(withCategoryInfo(req, docs));
 }));
 
 app.post('/api/products', requireAuth, asyncRoute(async (req, res) => {
@@ -330,19 +289,20 @@ app.post('/api/products', requireAuth, asyncRoute(async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues?.[0]?.message || 'Check the product fields.' });
   const d = parsed.data;
   try {
-    const product = await models.Product.create({
-      ...d,
-      businessId: bId(req),
-      category_id: d.category_id ? asId(d.category_id) : null,
-      sku: d.sku.trim(),
-      updated_at: nowLocal(),
-    });
-    if (d.stock > 0) {
-      await models.StockMovement.create({ businessId: bId(req), product_id: product._id, delta: d.stock, reason: 'opening', ref: 'Opening stock', created_at: nowLocal() });
-    }
-    res.status(201).json(J(product));
+    const product = db.transaction(() => {
+      const pid = newId();
+      db.prepare(`INSERT INTO products (id, business_id, sku, barcode, name, category_id, unit, price, cost, tax_rate, stock, reorder_level, favorite, created_at, updated_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(pid, bId(req), d.sku.trim(), d.barcode, d.name, d.category_id, d.unit, d.price, d.cost, d.tax_rate, d.stock, d.reorder_level, d.favorite ? 1 : 0, nowLocal(), nowLocal());
+      if (d.stock > 0) {
+        db.prepare('INSERT INTO stock_movements (id, business_id, product_id, delta, reason, ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(newId(), bId(req), pid, d.stock, 'opening', 'Opening stock', nowLocal());
+      }
+      return db.prepare('SELECT * FROM products WHERE id = ?').get(pid);
+    })();
+    res.status(201).json(L(product));
   } catch (err) {
-    if (dup(err)) return res.status(409).json({ error: `SKU “${d.sku}” already exists.` });
+    if (isDup(err)) return res.status(409).json({ error: `SKU “${d.sku}” already exists.` });
     throw err;
   }
 }));
@@ -350,27 +310,25 @@ app.post('/api/products', requireAuth, asyncRoute(async (req, res) => {
 app.put('/api/products/:id', requireAuth, asyncRoute(async (req, res) => {
   const { id } = req.params;
   if (!isValidId(id)) return res.status(400).json({ error: 'Bad product id.' });
-  const existing = await models.Product.findOne({ _id: asId(id), businessId: bId(req) });
+  const existing = db.prepare('SELECT * FROM products WHERE id = ? AND business_id = ?').get(id, bId(req));
   if (!existing) return res.status(404).json({ error: 'Product not found.' });
   const parsed = productSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues?.[0]?.message || 'Check the product fields.' });
   const d = parsed.data;
   const prevStock = existing.stock;
   try {
-    existing.set({
-      ...d,
-      category_id: d.category_id ? asId(d.category_id) : null,
-      sku: d.sku.trim(),
-      updated_at: nowLocal(),
-    });
-    await existing.save();
-    const delta = round2(d.stock - prevStock);
-    if (delta !== 0) {
-      await models.StockMovement.create({ businessId: bId(req), product_id: existing._id, delta, reason: 'adjustment', ref: 'Manual edit', created_at: nowLocal() });
-    }
-    res.json(J(existing));
+    db.transaction(() => {
+      db.prepare(`UPDATE products SET sku=?, barcode=?, name=?, category_id=?, unit=?, price=?, cost=?, tax_rate=?, stock=?, reorder_level=?, favorite=?, updated_at=? WHERE id = ?`)
+        .run(d.sku.trim(), d.barcode, d.name, d.category_id, d.unit, d.price, d.cost, d.tax_rate, d.stock, d.reorder_level, d.favorite ? 1 : 0, nowLocal(), id);
+      const delta = round2(d.stock - prevStock);
+      if (delta !== 0) {
+        db.prepare('INSERT INTO stock_movements (id, business_id, product_id, delta, reason, ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(newId(), bId(req), id, delta, 'adjustment', 'Manual edit', nowLocal());
+      }
+    })();
+    res.json(L(db.prepare('SELECT * FROM products WHERE id = ?').get(id)));
   } catch (err) {
-    if (dup(err)) return res.status(409).json({ error: `SKU “${d.sku}” already exists.` });
+    if (isDup(err)) return res.status(409).json({ error: `SKU “${d.sku}” already exists.` });
     throw err;
   }
 }));
@@ -378,10 +336,10 @@ app.put('/api/products/:id', requireAuth, asyncRoute(async (req, res) => {
 app.delete('/api/products/:id', requireAdmin, asyncRoute(async (req, res) => {
   const { id } = req.params;
   if (!isValidId(id)) return res.status(400).json({ error: 'Bad product id.' });
-  const used = await models.InvoiceItem.countDocuments({ businessId: bId(req), product_id: asId(id) })
-    + await models.PurchaseItem.countDocuments({ businessId: bId(req), product_id: asId(id) });
+  const used = db.prepare('SELECT (SELECT COUNT(*) FROM invoice_items WHERE business_id = ? AND product_id = ?) + (SELECT COUNT(*) FROM purchase_items WHERE business_id = ? AND product_id = ?) AS n')
+    .get(bId(req), id, bId(req), id).n;
   if (used > 0) return res.status(409).json({ error: 'This product is used in saved bills, so it can’t be deleted. Set its stock to 0 instead.' });
-  await models.Product.deleteOne({ _id: asId(id), businessId: bId(req) });
+  db.prepare('DELETE FROM products WHERE id = ? AND business_id = ?').run(id, bId(req));
   res.json({ ok: true });
 }));
 
@@ -393,47 +351,44 @@ app.post('/api/products/:id/adjust-stock', requireAuth, asyncRoute(async (req, r
     reason: z.string().trim().max(120).default('Adjustment'),
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues?.[0]?.message || 'Check the adjustment.' });
-  // atomic guarded increment — cannot drive stock negative even under races
-  const updated = await models.Product.findOneAndUpdate(
-    { _id: asId(id), businessId: bId(req), stock: { $gte: -parsed.data.delta } },
-    { $inc: { stock: parsed.data.delta }, $set: { updated_at: nowLocal() } },
-    { new: true }
-  );
-  if (!updated) {
-    const p = await models.Product.findOne({ _id: asId(id), businessId: bId(req) }).lean();
+  // atomic guarded increment — cannot drive stock negative
+  const info = db.prepare('UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ? AND business_id = ? AND stock >= ?')
+    .run(parsed.data.delta, nowLocal(), id, bId(req), -parsed.data.delta);
+  if (info.changes === 0) {
+    const p = db.prepare('SELECT stock, unit FROM products WHERE id = ? AND business_id = ?').get(id, bId(req));
     if (!p) return res.status(404).json({ error: 'Product not found.' });
     return res.status(400).json({ error: `Not enough stock — only ${p.stock} ${p.unit} left.` });
   }
-  await models.StockMovement.create({ businessId: bId(req), product_id: updated._id, delta: parsed.data.delta, reason: 'adjustment', ref: parsed.data.reason, created_at: nowLocal() });
-  res.json(J(updated));
+  db.prepare('INSERT INTO stock_movements (id, business_id, product_id, delta, reason, ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(newId(), bId(req), id, parsed.data.delta, 'adjustment', parsed.data.reason, nowLocal());
+  res.json(L(db.prepare('SELECT * FROM products WHERE id = ?').get(id)));
 }));
 
 app.get('/api/products/:id/movements', requireAuth, asyncRoute(async (req, res) => {
   const { id } = req.params;
   if (!isValidId(id)) return res.status(400).json({ error: 'Bad product id.' });
-  const movements = await models.StockMovement.find({ businessId: bId(req), product_id: asId(id) }).sort({ _id: -1 }).limit(60).lean();
-  res.json(movements.map((m) => ({ ...L(m), product_id: String(m.product_id) })));
+  const movements = db.prepare('SELECT * FROM stock_movements WHERE business_id = ? AND product_id = ? ORDER BY seq DESC LIMIT 60').all(bId(req), id);
+  res.json(LAll(movements));
 }));
 
 // ============================================================ categories
 app.get('/api/categories', requireAuth, asyncRoute(async (req, res) => {
-  const cats = await models.Category.find({ businessId: bId(req) }).sort({ name: 1 }).lean();
-  const counts = await models.Product.aggregate([
-    { $match: { businessId: bId(req) } },
-    { $group: { _id: '$category_id', n: { $sum: 1 } } },
-  ]);
-  const countByCat = new Map(counts.map((c) => [String(c._id), c.n]));
-  res.json(cats.map((c) => ({ ...L(c), product_count: countByCat.get(String(c._id)) || 0 })));
+  const cats = db.prepare('SELECT * FROM categories WHERE business_id = ? ORDER BY name ASC').all(bId(req));
+  const counts = db.prepare('SELECT category_id, COUNT(*) AS n FROM products WHERE business_id = ? GROUP BY category_id').all(bId(req));
+  const countByCat = new Map(counts.map((c) => [c.category_id, c.n]));
+  res.json(cats.map((c) => ({ ...ser(c), product_count: countByCat.get(c.id) || 0 })));
 }));
 
 app.post('/api/categories', requireAuth, asyncRoute(async (req, res) => {
   const parsed = z.object({ name: z.string().trim().min(2).max(60), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().default('#a3e635') }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Give the category a name.' });
   try {
-    const cat = await models.Category.create({ businessId: bId(req), name: parsed.data.name, color: parsed.data.color });
-    res.status(201).json(J(cat));
+    const id = newId();
+    db.prepare('INSERT INTO categories (id, business_id, name, color, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(id, bId(req), parsed.data.name, parsed.data.color, nowLocal());
+    res.status(201).json(L(db.prepare('SELECT * FROM categories WHERE id = ?').get(id)));
   } catch (err) {
-    if (dup(err)) return res.status(409).json({ error: 'That category already exists.' });
+    if (isDup(err)) return res.status(409).json({ error: 'That category already exists.' });
     throw err;
   }
 }));
@@ -444,15 +399,12 @@ app.put('/api/categories/:id', requireAuth, asyncRoute(async (req, res) => {
   const parsed = z.object({ name: z.string().trim().min(2).max(60), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional() }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Give the category a name.' });
   try {
-    const cat = await models.Category.findOneAndUpdate(
-      { _id: asId(id), businessId: bId(req) },
-      { $set: { name: parsed.data.name, ...(parsed.data.color ? { color: parsed.data.color } : {}) } },
-      { new: true }
-    );
-    if (!cat) return res.status(404).json({ error: 'Category not found.' });
-    res.json(J(cat));
+    const info = db.prepare('UPDATE categories SET name = ?, color = COALESCE(?, color) WHERE id = ? AND business_id = ?')
+      .run(parsed.data.name, parsed.data.color || null, id, bId(req));
+    if (info.changes === 0) return res.status(404).json({ error: 'Category not found.' });
+    res.json(L(db.prepare('SELECT * FROM categories WHERE id = ?').get(id)));
   } catch (err) {
-    if (dup(err)) return res.status(409).json({ error: 'That category already exists.' });
+    if (isDup(err)) return res.status(409).json({ error: 'That category already exists.' });
     throw err;
   }
 }));
@@ -460,9 +412,9 @@ app.put('/api/categories/:id', requireAuth, asyncRoute(async (req, res) => {
 app.delete('/api/categories/:id', requireAdmin, asyncRoute(async (req, res) => {
   const { id } = req.params;
   if (!isValidId(id)) return res.status(400).json({ error: 'Bad category id.' });
-  const used = await models.Product.countDocuments({ businessId: bId(req), category_id: asId(id) });
+  const used = db.prepare('SELECT COUNT(*) AS n FROM products WHERE business_id = ? AND category_id = ?').get(bId(req), id).n;
   if (used > 0) return res.status(409).json({ error: 'Move its products to another category first.' });
-  await models.Category.deleteOne({ _id: asId(id), businessId: bId(req) });
+  db.prepare('DELETE FROM categories WHERE id = ? AND business_id = ?').run(id, bId(req));
   res.json({ ok: true });
 }));
 
@@ -477,40 +429,35 @@ const personSchema = z.object({
   notes: z.string().trim().max(400).optional().default(''),
 });
 
-const escapeSearch = (s) => escapeRegExp(String(s || '').trim());
-const parseLocalDay = (iso) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); };
-
-function peopleRouter({ Model, label, kind }) {
+function peopleRouter({ table, label, kind }) {
   const base = `/api/${label}`;
 
   app.get(base, requireAuth, asyncRoute(async (req, res) => {
     const { q: search } = req.query;
-    const filter = { businessId: bId(req) };
+    const where = ['business_id = ?'];
+    const params = [bId(req)];
     if (search) {
-      const rx = new RegExp(escapeSearch(search), 'i');
-      filter.$or = [{ name: rx }, { phone: rx }, { city: rx }];
+      const term = likeTerm(escapeSearch(search));
+      where.push("(lower(name) LIKE lower(?) ESCAPE '\\' OR lower(phone) LIKE lower(?) ESCAPE '\\' OR lower(city) LIKE lower(?) ESCAPE '\\')");
+      params.push(term, term, term);
     }
-    const docs = await Model.find(filter).sort({ name: 1 }).lean();
-    const ids = docs.map((d) => d._id);
+    const docs = db.prepare(`SELECT * FROM ${table} WHERE ${where.join(' AND ')} ORDER BY name ASC`).all(...params);
     if (kind === 'customers') {
-      const stats = await models.Invoice.aggregate([
-        { $match: { businessId: bId(req), customer_id: { $in: ids } } },
-        { $group: { _id: '$customer_id', bill_count: { $sum: 1 }, total_spent: { $sum: '$grand_total' }, outstanding: { $sum: { $subtract: ['$grand_total', '$paid'] } }, last_visit: { $max: '$date' } } },
-      ]);
-      const byId = new Map(stats.map((s) => [String(s._id), s]));
+      const stats = db.prepare(`SELECT customer_id, COUNT(*) AS bill_count, SUM(grand_total) AS total_spent,
+          SUM(grand_total - paid) AS outstanding, MAX(date) AS last_visit
+        FROM invoices WHERE business_id = ? GROUP BY customer_id`).all(bId(req));
+      const byId = new Map(stats.map((s) => [s.customer_id, s]));
       return res.json(docs.map((d) => {
-        const s = byId.get(String(d._id));
-        return { ...L(d), bill_count: s?.bill_count || 0, total_spent: round2(s?.total_spent || 0), outstanding: round2(s?.outstanding || 0), last_visit: s?.last_visit || null };
+        const s = byId.get(d.id);
+        return { ...ser(d), bill_count: s?.bill_count || 0, total_spent: round2(s?.total_spent || 0), outstanding: round2(s?.outstanding || 0), last_visit: s?.last_visit || null };
       }));
     }
-    const stats = await models.Purchase.aggregate([
-      { $match: { businessId: bId(req), supplier_id: { $in: ids } } },
-      { $group: { _id: '$supplier_id', purchase_count: { $sum: 1 }, total_purchased: { $sum: '$grand_total' } } },
-    ]);
-    const byId = new Map(stats.map((s) => [String(s._id), s]));
+    const stats = db.prepare(`SELECT supplier_id, COUNT(*) AS purchase_count, SUM(grand_total) AS total_purchased
+      FROM purchases WHERE business_id = ? GROUP BY supplier_id`).all(bId(req));
+    const byId = new Map(stats.map((s) => [s.supplier_id, s]));
     res.json(docs.map((d) => {
-      const s = byId.get(String(d._id));
-      return { ...L(d), purchase_count: s?.purchase_count || 0, total_purchased: round2(s?.total_purchased || 0) };
+      const s = byId.get(d.id);
+      return { ...ser(d), purchase_count: s?.purchase_count || 0, total_purchased: round2(s?.total_purchased || 0) };
     }));
   }));
 
@@ -518,8 +465,10 @@ function peopleRouter({ Model, label, kind }) {
     const parsed = personSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: parsed.error.issues?.[0]?.message || `Check the ${label.slice(0, -1)} details.` });
     const d = parsed.data;
-    const doc = await Model.create({ ...d, businessId: bId(req), gstin: d.gstin.toUpperCase() });
-    res.status(201).json(J(doc));
+    const id = newId();
+    db.prepare(`INSERT INTO ${table} (id, business_id, name, phone, email, gstin, address, city, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, bId(req), d.name, d.phone, d.email, d.gstin.toUpperCase(), d.address, d.city, d.notes, nowLocal());
+    res.status(201).json(L(db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id)));
   }));
 
   app.put(`${base}/:id`, requireAuth, asyncRoute(async (req, res) => {
@@ -528,99 +477,91 @@ function peopleRouter({ Model, label, kind }) {
     const parsed = personSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: parsed.error.issues?.[0]?.message || 'Check the details.' });
     const d = parsed.data;
-    const doc = await Model.findOneAndUpdate(
-      { _id: asId(id), businessId: bId(req) },
-      { $set: { ...d, gstin: d.gstin.toUpperCase() } },
-      { new: true }
-    );
-    if (!doc) return res.status(404).json({ error: `Not found.` });
-    res.json(J(doc));
+    const info = db.prepare(`UPDATE ${table} SET name=?, phone=?, email=?, gstin=?, address=?, city=?, notes=? WHERE id = ? AND business_id = ?`)
+      .run(d.name, d.phone, d.email, d.gstin.toUpperCase(), d.address, d.city, d.notes, id, bId(req));
+    if (info.changes === 0) return res.status(404).json({ error: 'Not found.' });
+    res.json(L(db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id)));
   }));
 
   app.delete(`${base}/:id`, requireAdmin, asyncRoute(async (req, res) => {
     const { id } = req.params;
     if (!isValidId(id)) return res.status(400).json({ error: 'Bad id.' });
-    if (label === 'customers') {
-      await models.Invoice.updateMany({ businessId: bId(req), customer_id: asId(id) }, { $set: { customer_id: null } });
-    } else {
-      await models.Purchase.updateMany({ businessId: bId(req), supplier_id: asId(id) }, { $set: { supplier_id: null } });
-    }
-    await Model.deleteOne({ _id: asId(id), businessId: bId(req) });
+    db.transaction(() => {
+      if (label === 'customers') {
+        db.prepare('UPDATE invoices SET customer_id = NULL WHERE business_id = ? AND customer_id = ?').run(bId(req), id);
+      } else {
+        db.prepare('UPDATE purchases SET supplier_id = NULL WHERE business_id = ? AND supplier_id = ?').run(bId(req), id);
+      }
+      db.prepare(`DELETE FROM ${table} WHERE id = ? AND business_id = ?`).run(id, bId(req));
+    })();
     res.json({ ok: true });
   }));
 }
 
-peopleRouter({ Model: models.Customer, label: 'customers', kind: 'customers' });
-// suppliers get their stats from purchases, not invoices
+peopleRouter({ table: 'customers', label: 'customers', kind: 'customers' });
+// customer detail — bills history + stats
 app.get('/api/customers/:id', requireAuth, asyncRoute(async (req, res) => {
   const { id } = req.params;
   if (!isValidId(id)) return res.status(400).json({ error: 'Bad id.' });
-  const customer = await models.Customer.findOne({ _id: asId(id), businessId: bId(req) }).lean();
+  const customer = db.prepare('SELECT * FROM customers WHERE id = ? AND business_id = ?').get(id, bId(req));
   if (!customer) return res.status(404).json({ error: 'Customer not found.' });
-  const statsAgg = await models.Invoice.aggregate([
-    { $match: { businessId: bId(req), customer_id: customer._id } },
-    { $group: { _id: null, bill_count: { $sum: 1 }, total_spent: { $sum: '$grand_total' }, outstanding: { $sum: { $subtract: ['$grand_total', '$paid'] } }, last_visit: { $max: '$date' } } },
-  ]);
-  const s = statsAgg[0] || { bill_count: 0, total_spent: 0, outstanding: 0, last_visit: null };
-  const recent = JAll(await models.Invoice.find({ businessId: bId(req), customer_id: customer._id })
-    .sort({ _id: -1 }).limit(12).select('invoice_no date grand_total paid status payment_method'));
+  const s = db.prepare(`SELECT COUNT(*) AS bill_count, COALESCE(SUM(grand_total),0) AS total_spent,
+      COALESCE(SUM(grand_total - paid),0) AS outstanding, MAX(date) AS last_visit
+    FROM invoices WHERE business_id = ? AND customer_id = ?`).get(bId(req), id);
+  const recent = serAll(db.prepare('SELECT invoice_no, date, grand_total, paid, status, payment_method FROM invoices WHERE business_id = ? AND customer_id = ? ORDER BY seq DESC LIMIT 12').all(bId(req), id));
   res.json({
-    ...L(customer),
+    ...ser(customer),
     stats: { bill_count: s.bill_count, total_spent: round2(s.total_spent), outstanding: round2(s.outstanding), last_visit: s.last_visit },
     recentInvoices: recent,
   });
 }));
-peopleRouter({ Model: models.Supplier, label: 'suppliers', kind: 'suppliers' });
+peopleRouter({ table: 'suppliers', label: 'suppliers', kind: 'suppliers' });
 
 // ============================================================ invoices
-async function getInvoiceFull(businessId, id) {
-  const invoice = await models.Invoice.findOne({ _id: asId(id), businessId });
+function getInvoiceFull(businessId, id) {
+  const invoice = db.prepare('SELECT * FROM invoices WHERE id = ? AND business_id = ?').get(id, businessId);
   if (!invoice) return null;
-  const [items, payments, customer] = await Promise.all([
-    models.InvoiceItem.find({ businessId, invoice_id: invoice._id }).sort({ _id: 1 }).lean(),
-    models.Payment.find({ businessId, invoice_id: invoice._id }).sort({ _id: 1 }).lean(),
-    invoice.customer_id ? models.Customer.findOne({ _id: invoice.customer_id, businessId }).lean() : null,
-  ]);
+  const items = db.prepare('SELECT * FROM invoice_items WHERE business_id = ? AND invoice_id = ? ORDER BY seq ASC').all(businessId, id);
+  const payments = db.prepare('SELECT * FROM payments WHERE business_id = ? AND invoice_id = ? ORDER BY seq ASC').all(businessId, id);
+  const customer = invoice.customer_id ? db.prepare('SELECT phone, gstin, address, city FROM customers WHERE id = ? AND business_id = ?').get(invoice.customer_id, businessId) : null;
   return {
-    ...invoice.toJSON(),
+    ...ser(invoice),
     customer_phone: customer?.phone || '',
     customer_gstin: customer?.gstin || '',
     customer_address: customer?.address || '',
     customer_city: customer?.city || '',
-    items: LAll(items),
-    payments: LAll(payments),
+    items: serAll(items),
+    payments: serAll(payments),
   };
 }
 
 app.get('/api/invoices', requireAuth, asyncRoute(async (req, res) => {
   const { q: search, status, from, to, page = '1', pageSize = '20' } = req.query;
-  const filter = { businessId: bId(req) };
+  const where = ['business_id = ?'];
+  const params = [bId(req)];
   if (search) {
-    const rx = new RegExp(escapeSearch(search), 'i');
-    filter.$or = [{ invoice_no: rx }, { customer_name: rx }];
+    const term = likeTerm(escapeSearch(search));
+    where.push("(lower(invoice_no) LIKE lower(?) ESCAPE '\\' OR lower(customer_name) LIKE lower(?) ESCAPE '\\')");
+    params.push(term, term);
   }
-  if (status && ['paid', 'partial', 'unpaid'].includes(status)) filter.status = status;
-  if (from && /^\d{4}-\d{2}-\d{2}$/.test(from)) filter.date = { ...(filter.date || {}), $gte: `${from} 00:00:00` };
-  if (to && /^\d{4}-\d{2}-\d{2}$/.test(to)) filter.date = { ...(filter.date || {}), $lte: `${to} 23:59:59.999` };
-  const total = await models.Invoice.countDocuments(filter);
+  if (status && ['paid', 'partial', 'unpaid'].includes(status)) { where.push('status = ?'); params.push(status); }
+  if (from && /^\d{4}-\d{2}-\d{2}$/.test(from)) { where.push('date >= ?'); params.push(`${from} 00:00:00`); }
+  if (to && /^\d{4}-\d{2}-\d{2}$/.test(to)) { where.push('date <= ?'); params.push(`${to} 23:59:59.999`); }
+  const total = db.prepare(`SELECT COUNT(*) AS n FROM invoices WHERE ${where.join(' AND ')}`).get(...params).n;
   const ps = Math.min(100, Math.max(1, Number(pageSize) || 20));
   const pg = Math.max(1, Number(page) || 1);
-  const docs = await models.Invoice.find(filter)
-    .sort({ _id: -1 })
-    .skip((pg - 1) * ps)
-    .limit(ps)
-    .select('invoice_no customer_name date subtotal discount tax_total grand_total paid status payment_method')
-    .lean();
-  res.json({ rows: LAll(docs), total, page: pg, pageSize: ps });
+  const docs = db.prepare(`SELECT invoice_no, customer_name, date, subtotal, discount, tax_total, grand_total, paid, status, payment_method, id
+    FROM invoices WHERE ${where.join(' AND ')} ORDER BY seq DESC LIMIT ? OFFSET ?`).all(...params, ps, (pg - 1) * ps);
+  res.json({ rows: serAll(docs), total, page: pg, pageSize: ps });
 }));
 
 app.get('/api/invoices/:id', requireAuth, asyncRoute(async (req, res) => {
   const { id } = req.params;
   if (!isValidId(id)) return res.status(400).json({ error: 'Bad bill id.' });
-  const invoice = await getInvoiceFull(bId(req), id);
+  const invoice = getInvoiceFull(bId(req), id);
   if (!invoice) return res.status(404).json({ error: 'Bill not found.' });
-  const business = await models.Business.findById(bId(req)).lean();
-  res.json({ ...invoice, business: L(business) });
+  const business = db.prepare('SELECT * FROM businesses WHERE id = ?').get(bId(req));
+  res.json({ ...invoice, business: ser(business) });
 }));
 
 const invoiceItemSchema = z.object({
@@ -650,99 +591,74 @@ app.post('/api/invoices', requireAuth, asyncRoute(async (req, res) => {
   const d = parsed.data;
   const id = bId(req);
 
-  // ---- pass 1: compute lines and atomically reserve stock ----
-  const lines = [];
-  let gross = 0, taxableSum = 0, taxSum = 0;
-  const reserved = []; // { product, qty } for compensation on failure
   try {
-    for (const item of d.items) {
-      let prod = null;
-      if (item.product_id) {
-        prod = await models.Product.findOneAndUpdate(
-          { _id: asId(item.product_id), businessId: id, stock: { $gte: item.qty } },
-          { $inc: { stock: -item.qty }, $set: { updated_at: nowLocal() } },
-          { new: true }
-        );
-        if (!prod) {
-          const any = await models.Product.findOne({ _id: asId(item.product_id), businessId: id }).lean();
-          throw httpError(400, any
-            ? `Only ${any.stock} ${any.unit} of “${any.name}” in stock.`
-            : 'A product in the bill no longer exists.');
+    const created = db.transaction(() => {
+      // ---- pass 1: compute lines and atomically reserve stock ----
+      const lines = [];
+      let gross = 0, taxableSum = 0, taxSum = 0;
+      for (const item of d.items) {
+        let prod = null;
+        if (item.product_id) {
+          const r = db.prepare('UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ? AND business_id = ? AND stock >= ?')
+            .run(item.qty, nowLocal(), item.product_id, id, item.qty);
+          if (r.changes === 0) {
+            const any = db.prepare('SELECT stock, unit, name FROM products WHERE id = ? AND business_id = ?').get(item.product_id, id);
+            throw httpError(400, any
+              ? `Only ${any.stock} ${any.unit} of “${any.name}” in stock.`
+              : 'A product in the bill no longer exists.');
+          }
+          prod = db.prepare('SELECT * FROM products WHERE id = ?').get(item.product_id);
         }
-        reserved.push({ productId: prod._id, qty: item.qty });
+        const calc = computeLine(item);
+        gross = round2(gross + calc.gross);
+        taxableSum = round2(taxableSum + calc.taxable);
+        taxSum = round2(taxSum + calc.tax);
+        lines.push({ item, calc, prod });
       }
-      const calc = computeLine(item);
-      gross = round2(gross + calc.gross);
-      taxableSum = round2(taxableSum + calc.taxable);
-      taxSum = round2(taxSum + calc.tax);
-      lines.push({ item, calc, prod });
-    }
 
-    const { cgst, sgst, igst } = gstSplit(taxSum, d.is_interstate);
-    const grand = Math.max(0, round2(taxableSum + taxSum - d.discount));
-    const paid = d.paid == null ? (d.payment_method === 'credit' ? 0 : grand) : Math.min(d.paid, grand);
-    const status = invoiceStatus(paid, grand);
+      const { cgst, sgst, igst } = gstSplit(taxSum, d.is_interstate);
+      const grand = Math.max(0, round2(taxableSum + taxSum - d.discount));
+      const paid = d.paid == null ? (d.payment_method === 'credit' ? 0 : grand) : Math.min(d.paid, grand);
+      const status = invoiceStatus(paid, grand);
 
-    const business = await models.Business.findById(id).lean();
-    const seq = await nextCounter(id, 'invoice');
-    const invoiceNo = `${business?.invoice_prefix || 'INV'}-${String(seq).padStart(4, '0')}`;
-    const stamp = d.date || nowLocal();
-    let customerName = d.customer_name?.trim() || 'Walk-in Customer';
-    if (d.customer_id) {
-      const c = await models.Customer.findOne({ _id: asId(d.customer_id), businessId: id }).lean();
-      customerName = c?.name || customerName;
-    }
+      const business = db.prepare('SELECT invoice_prefix FROM businesses WHERE id = ?').get(id);
+      const seq = nextCounter(id, 'invoice');
+      const invoiceNo = `${business?.invoice_prefix || 'INV'}-${String(seq).padStart(4, '0')}`;
+      const stamp = d.date || nowLocal();
+      let customerName = d.customer_name?.trim() || 'Walk-in Customer';
+      if (d.customer_id) {
+        const c = db.prepare('SELECT name FROM customers WHERE id = ? AND business_id = ?').get(d.customer_id, id);
+        customerName = c?.name || customerName;
+      }
 
-    var createdInvoiceId = null;
-    const invoice = await models.Invoice.create({
-      businessId: id,
-      invoice_no: invoiceNo,
-      customer_id: d.customer_id ? asId(d.customer_id) : null,
-      customer_name: customerName,
-      is_interstate: d.is_interstate,
-      date: stamp,
-      subtotal: gross, discount: d.discount, taxable: taxableSum,
-      cgst, sgst, igst, tax_total: taxSum,
-      grand_total: grand, paid,
-      payment_method: d.payment_method, status,
-      notes: d.notes, created_by: req.user.name, created_at: stamp,
-    });
-    createdInvoiceId = invoice._id;
+      const invoiceId = newId();
+      db.prepare(`INSERT INTO invoices (id, business_id, invoice_no, customer_id, customer_name, is_interstate, date,
+          subtotal, discount, taxable, cgst, sgst, igst, tax_total, grand_total, paid, payment_method, status, notes, created_by, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(invoiceId, id, invoiceNo, d.customer_id, customerName, d.is_interstate ? 1 : 0, stamp,
+          gross, d.discount, taxableSum, cgst, sgst, igst, taxSum, grand, paid, d.payment_method, status, d.notes, req.user.name, stamp);
 
-    if (lines.length) {
-      await models.InvoiceItem.insertMany(lines.map(({ item, calc, prod }) => ({
-        businessId: id, invoice_id: invoice._id,
-        product_id: prod ? prod._id : null,
-        name: item.name, qty: item.qty, price: item.price, cost: prod?.cost ?? 0,
-        discount: item.discount || 0, tax_rate: item.tax_rate || 0,
-        taxable: calc.taxable, tax_amount: calc.tax, line_total: calc.lineTotal, date: stamp,
-      })));
-    }
-
-    const movements = lines.filter(({ prod }) => prod).map(({ item, prod }) => ({
-      businessId: id, product_id: prod._id, delta: -item.qty, reason: 'sale', ref: invoiceNo, created_at: stamp,
-    }));
-    if (movements.length) await models.StockMovement.insertMany(movements);
-
-    if (paid > 0) {
-      await models.Payment.create({ businessId: id, invoice_id: invoice._id, amount: paid, method: d.payment_method === 'credit' ? 'cash' : d.payment_method, note: 'Bill payment', date: stamp });
-    }
-
-    res.status(201).json(await getInvoiceFull(id, String(invoice._id)));
+      for (const { item, calc, prod } of lines) {
+        db.prepare(`INSERT INTO invoice_items (id, business_id, invoice_id, product_id, name, qty, price, cost, discount, tax_rate, taxable, tax_amount, line_total, date)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .run(newId(), id, invoiceId, prod ? prod.id : null, item.name, item.qty, item.price, prod?.cost ?? 0,
+            item.discount || 0, item.tax_rate || 0, calc.taxable, calc.tax, calc.lineTotal, stamp);
+      }
+      for (const { item, prod } of lines) {
+        if (!prod) continue;
+        db.prepare('INSERT INTO stock_movements (id, business_id, product_id, delta, reason, ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(newId(), id, prod.id, -item.qty, 'sale', invoiceNo, stamp);
+      }
+      if (paid > 0) {
+        db.prepare('INSERT INTO payments (id, business_id, invoice_id, amount, method, note, date) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(newId(), id, invoiceId, paid, d.payment_method === 'credit' ? 'cash' : d.payment_method, 'Bill payment', stamp);
+      }
+      return invoiceId;
+    })();
+    res.status(201).json(getInvoiceFull(id, created));
   } catch (err) {
-    // compensate any stock reservations if the sale could not be completed
-    for (const r of reserved) {
-      await models.Product.updateOne({ _id: r.productId, businessId: id }, { $inc: { stock: r.qty } }).catch(() => {});
-    }
-    if (createdInvoiceId) {
-      await Promise.all([
-        models.Invoice.deleteOne({ _id: createdInvoiceId }).catch(() => {}),
-        models.InvoiceItem.deleteMany({ invoice_id: createdInvoiceId }).catch(() => {}),
-        models.Payment.deleteMany({ invoice_id: createdInvoiceId }).catch(() => {}),
-      ]);
-    }
     if (err.expose) return res.status(err.status || 400).json({ error: err.message });
-    if (dup(err)) return res.status(409).json({ error: 'Invoice number clash — please retry.' });
+    if (isDup(err)) return res.status(409).json({ error: 'Invoice number clash — please retry.' });
     throw err;
   }
 }));
@@ -752,66 +668,68 @@ app.post('/api/invoices/:id/payments', requireAuth, asyncRoute(async (req, res) 
   if (!isValidId(id)) return res.status(400).json({ error: 'Bad bill id.' });
   const parsed = z.object({ amount: z.number().positive(), method: z.enum(['cash', 'upi', 'card', 'bank']).default('cash'), note: z.string().trim().max(200).optional().default('') }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Enter a valid payment.' });
-  const invoice = await models.Invoice.findOne({ _id: asId(id), businessId: bId(req) });
+  const invoice = db.prepare('SELECT * FROM invoices WHERE id = ? AND business_id = ?').get(id, bId(req));
   if (!invoice) return res.status(404).json({ error: 'Bill not found.' });
   const remaining = round2(invoice.grand_total - invoice.paid);
   if (remaining <= 0.5) return res.status(400).json({ error: 'This bill is already fully paid.' });
   if (parsed.data.amount > remaining + 0.5) return res.status(400).json({ error: `Balance due is only ₹${remaining.toFixed(2)}.` });
-  await models.Payment.create({ businessId: bId(req), invoice_id: invoice._id, amount: parsed.data.amount, method: parsed.data.method, note: parsed.data.note || 'Payment', date: nowLocal() });
-  invoice.paid = round2(invoice.paid + parsed.data.amount);
-  invoice.status = invoiceStatus(invoice.paid, invoice.grand_total);
-  await invoice.save();
-  res.json(await getInvoiceFull(bId(req), id));
+  db.transaction(() => {
+    db.prepare('INSERT INTO payments (id, business_id, invoice_id, amount, method, note, date) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(newId(), bId(req), id, parsed.data.amount, parsed.data.method, parsed.data.note || 'Payment', nowLocal());
+    const paid = round2(invoice.paid + parsed.data.amount);
+    db.prepare('UPDATE invoices SET paid = ?, status = ? WHERE id = ?').run(paid, invoiceStatus(paid, invoice.grand_total), id);
+  })();
+  res.json(getInvoiceFull(bId(req), id));
 }));
 
 app.delete('/api/invoices/:id', requireAdmin, asyncRoute(async (req, res) => {
   const { id } = req.params;
   if (!isValidId(id)) return res.status(400).json({ error: 'Bad bill id.' });
-  const invoice = await models.Invoice.findOne({ _id: asId(id), businessId: bId(req) });
+  const invoice = db.prepare('SELECT * FROM invoices WHERE id = ? AND business_id = ?').get(id, bId(req));
   if (!invoice) return res.status(404).json({ error: 'Bill not found.' });
-  const items = await models.InvoiceItem.find({ businessId: bId(req), invoice_id: invoice._id }).lean();
-  for (const item of items) {
-    if (item.product_id) {
-      await models.Product.updateOne({ _id: item.product_id, businessId: bId(req) }, { $inc: { stock: item.qty }, $set: { updated_at: nowLocal() } });
-      await models.StockMovement.create({ businessId: bId(req), product_id: item.product_id, delta: item.qty, reason: 'sale-reversal', ref: invoice.invoice_no, created_at: nowLocal() });
+  db.transaction(() => {
+    const items = db.prepare('SELECT * FROM invoice_items WHERE business_id = ? AND invoice_id = ?').all(bId(req), id);
+    for (const item of items) {
+      if (item.product_id) {
+        db.prepare('UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ? AND business_id = ?').run(item.qty, nowLocal(), item.product_id, bId(req));
+        db.prepare('INSERT INTO stock_movements (id, business_id, product_id, delta, reason, ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(newId(), bId(req), item.product_id, item.qty, 'sale-reversal', invoice.invoice_no, nowLocal());
+      }
     }
-  }
-  await Promise.all([
-    models.Invoice.deleteOne({ _id: invoice._id }),
-    models.InvoiceItem.deleteMany({ businessId: bId(req), invoice_id: invoice._id }),
-    models.Payment.deleteMany({ businessId: bId(req), invoice_id: invoice._id }),
-  ]);
+    db.prepare('DELETE FROM invoice_items WHERE business_id = ? AND invoice_id = ?').run(bId(req), id);
+    db.prepare('DELETE FROM payments WHERE business_id = ? AND invoice_id = ?').run(bId(req), id);
+    db.prepare('DELETE FROM invoices WHERE id = ?').run(id);
+  })();
   res.json({ ok: true });
 }));
 
 // ============================================================ purchases
 app.get('/api/purchases', requireAuth, asyncRoute(async (req, res) => {
   const { q: search, from, to, page = '1', pageSize = '12' } = req.query;
-  const filter = { businessId: bId(req) };
+  const where = ['business_id = ?'];
+  const params = [bId(req)];
   if (search) {
-    const rx = new RegExp(escapeSearch(search), 'i');
-    filter.$or = [{ purchase_no: rx }, { supplier_name: rx }];
+    const term = likeTerm(escapeSearch(search));
+    where.push("(lower(purchase_no) LIKE lower(?) ESCAPE '\\' OR lower(supplier_name) LIKE lower(?) ESCAPE '\\')");
+    params.push(term, term);
   }
-  if (from && /^\d{4}-\d{2}-\d{2}$/.test(from)) filter.date = { ...(filter.date || {}), $gte: `${from} 00:00:00` };
-  if (to && /^\d{4}-\d{2}-\d{2}$/.test(to)) filter.date = { ...(filter.date || {}), $lte: `${to} 23:59:59.999` };
-  const total = await models.Purchase.countDocuments(filter);
+  if (from && /^\d{4}-\d{2}-\d{2}$/.test(from)) { where.push('date >= ?'); params.push(`${from} 00:00:00`); }
+  if (to && /^\d{4}-\d{2}-\d{2}$/.test(to)) { where.push('date <= ?'); params.push(`${to} 23:59:59.999`); }
+  const total = db.prepare(`SELECT COUNT(*) AS n FROM purchases WHERE ${where.join(' AND ')}`).get(...params).n;
   const ps = Math.min(100, Math.max(1, Number(pageSize) || 12));
   const pg = Math.max(1, Number(page) || 1);
-  const docs = await models.Purchase.find(filter).sort({ _id: -1 }).skip((pg - 1) * ps).limit(ps).lean();
-  const summaryAgg = await models.Purchase.aggregate([
-    { $match: { businessId: bId(req) } },
-    { $group: { _id: null, total: { $sum: '$grand_total' }, n: { $sum: 1 } } },
-  ]);
-  res.json({ rows: LAll(docs), total, page: pg, pageSize: ps, summary: { total: round2(summaryAgg[0]?.total || 0), count: summaryAgg[0]?.n || 0 } });
+  const docs = db.prepare(`SELECT * FROM purchases WHERE ${where.join(' AND ')} ORDER BY seq DESC LIMIT ? OFFSET ?`).all(...params, ps, (pg - 1) * ps);
+  const summary = db.prepare('SELECT COALESCE(SUM(grand_total),0) AS total, COUNT(*) AS n FROM purchases WHERE business_id = ?').get(bId(req));
+  res.json({ rows: serAll(docs), total, page: pg, pageSize: ps, summary: { total: round2(summary.total), count: summary.n } });
 }));
 
 app.get('/api/purchases/:id', requireAuth, asyncRoute(async (req, res) => {
   const { id } = req.params;
   if (!isValidId(id)) return res.status(400).json({ error: 'Bad purchase id.' });
-  const purchase = await models.Purchase.findOne({ _id: asId(id), businessId: bId(req) });
+  const purchase = db.prepare('SELECT * FROM purchases WHERE id = ? AND business_id = ?').get(id, bId(req));
   if (!purchase) return res.status(404).json({ error: 'Purchase not found.' });
-  const items = await models.PurchaseItem.find({ businessId: bId(req), purchase_id: purchase._id }).sort({ _id: 1 }).lean();
-  res.json({ ...purchase.toJSON(), items: LAll(items) });
+  const items = db.prepare('SELECT * FROM purchase_items WHERE business_id = ? AND purchase_id = ? ORDER BY seq ASC').all(bId(req), id);
+  res.json({ ...ser(purchase), items: serAll(items) });
 }));
 
 const purchaseItemSchema = z.object({
@@ -836,50 +754,51 @@ app.post('/api/purchases', requireAuth, asyncRoute(async (req, res) => {
   const d = parsed.data;
   const id = bId(req);
   try {
-    // validate products belong to this workspace and gather totals
-    const lines = [];
-    let subtotal = 0, taxTotal = 0;
-    for (const item of d.items) {
-      const prod = await models.Product.findOne({ _id: asId(item.product_id), businessId: id }).lean();
-      if (!prod) throw httpError(400, 'A product in the purchase no longer exists.');
-      const taxable = round2(item.qty * item.cost);
-      const tax = round2((taxable * (item.tax_rate || 0)) / 100);
-      subtotal = round2(subtotal + taxable);
-      taxTotal = round2(taxTotal + tax);
-      lines.push({ item, prod, taxable, tax, total: round2(taxable + tax) });
-    }
-    const grand = round2(subtotal + taxTotal);
-    const paid = d.paid == null ? grand : Math.min(d.paid, grand);
-    const business = await models.Business.findById(id).lean();
-    const seq = await nextCounter(id, 'purchase');
-    const purchaseNo = `${business?.purchase_prefix || 'PUR'}-${String(seq).padStart(4, '0')}`;
-    const stamp = d.date || nowLocal();
-    let supplierName = '';
-    if (d.supplier_id) {
-      const s = await models.Supplier.findOne({ _id: asId(d.supplier_id), businessId: id }).lean();
-      supplierName = s?.name || '';
-    }
-    const purchase = await models.Purchase.create({
-      businessId: id, purchase_no: purchaseNo,
-      supplier_id: d.supplier_id ? asId(d.supplier_id) : null, supplier_name: supplierName,
-      date: stamp, subtotal, tax_total: taxTotal, grand_total: grand, paid,
-      status: d.status, notes: d.notes, created_at: stamp,
-    });
-    if (lines.length) {
-      await models.PurchaseItem.insertMany(lines.map(({ item, prod, taxable, tax, total }) => ({
-        businessId: id, purchase_id: purchase._id, product_id: prod._id, name: prod.name,
-        qty: item.qty, cost: item.cost, tax_rate: item.tax_rate || 0,
-        taxable, tax_amount: tax, line_total: total,
-      })));
-    }
-    if (d.status === 'received') {
-      for (const { item, prod } of lines) {
-        await models.Product.updateOne({ _id: prod._id, businessId: id }, { $inc: { stock: item.qty }, $set: { cost: item.cost, updated_at: nowLocal() } });
-        await models.StockMovement.create({ businessId: id, product_id: prod._id, delta: item.qty, reason: 'purchase', ref: purchaseNo, created_at: stamp });
+    const createdId = db.transaction(() => {
+      const lines = [];
+      let subtotal = 0, taxTotal = 0;
+      for (const item of d.items) {
+        const prod = db.prepare('SELECT * FROM products WHERE id = ? AND business_id = ?').get(item.product_id, id);
+        if (!prod) throw httpError(400, 'A product in the purchase no longer exists.');
+        const taxable = round2(item.qty * item.cost);
+        const tax = round2((taxable * (item.tax_rate || 0)) / 100);
+        subtotal = round2(subtotal + taxable);
+        taxTotal = round2(taxTotal + tax);
+        lines.push({ item, prod, taxable, tax, total: round2(taxable + tax) });
       }
-    }
-    const items = await models.PurchaseItem.find({ businessId: id, purchase_id: purchase._id }).sort({ _id: 1 }).lean();
-    res.status(201).json({ ...purchase.toJSON(), items: LAll(items) });
+      const grand = round2(subtotal + taxTotal);
+      const paid = d.paid == null ? grand : Math.min(d.paid, grand);
+      const business = db.prepare('SELECT purchase_prefix FROM businesses WHERE id = ?').get(id);
+      const seq = nextCounter(id, 'purchase');
+      const purchaseNo = `${business?.purchase_prefix || 'PUR'}-${String(seq).padStart(4, '0')}`;
+      const stamp = d.date || nowLocal();
+      let supplierName = '';
+      if (d.supplier_id) {
+        const s = db.prepare('SELECT name FROM suppliers WHERE id = ? AND business_id = ?').get(d.supplier_id, id);
+        supplierName = s?.name || '';
+      }
+      const purchaseId = newId();
+      db.prepare(`INSERT INTO purchases (id, business_id, purchase_no, supplier_id, supplier_name, date, subtotal, tax_total, grand_total, paid, status, notes, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(purchaseId, id, purchaseNo, d.supplier_id, supplierName, stamp, subtotal, taxTotal, grand, paid, d.status, d.notes, stamp);
+      for (const { item, prod, taxable, tax, total } of lines) {
+        db.prepare(`INSERT INTO purchase_items (id, business_id, purchase_id, product_id, name, qty, cost, tax_rate, taxable, tax_amount, line_total)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .run(newId(), id, purchaseId, prod.id, prod.name, item.qty, item.cost, item.tax_rate || 0, taxable, tax, total);
+      }
+      if (d.status === 'received') {
+        for (const { item, prod } of lines) {
+          db.prepare('UPDATE products SET stock = stock + ?, cost = ?, updated_at = ? WHERE id = ? AND business_id = ?')
+            .run(item.qty, item.cost, nowLocal(), prod.id, id);
+          db.prepare('INSERT INTO stock_movements (id, business_id, product_id, delta, reason, ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            .run(newId(), id, prod.id, item.qty, 'purchase', purchaseNo, stamp);
+        }
+      }
+      return purchaseId;
+    })();
+    const purchase = db.prepare('SELECT * FROM purchases WHERE id = ?').get(createdId);
+    const items = db.prepare('SELECT * FROM purchase_items WHERE business_id = ? AND purchase_id = ? ORDER BY seq ASC').all(id, createdId);
+    res.status(201).json({ ...ser(purchase), items: serAll(items) });
   } catch (err) {
     if (err.expose) return res.status(err.status || 400).json({ error: err.message });
     throw err;
@@ -889,22 +808,21 @@ app.post('/api/purchases', requireAuth, asyncRoute(async (req, res) => {
 app.delete('/api/purchases/:id', requireAdmin, asyncRoute(async (req, res) => {
   const { id } = req.params;
   if (!isValidId(id)) return res.status(400).json({ error: 'Bad purchase id.' });
-  const purchase = await models.Purchase.findOne({ _id: asId(id), businessId: bId(req) });
+  const purchase = db.prepare('SELECT * FROM purchases WHERE id = ? AND business_id = ?').get(id, bId(req));
   if (!purchase) return res.status(404).json({ error: 'Purchase not found.' });
-  const items = await models.PurchaseItem.find({ businessId: bId(req), purchase_id: purchase._id }).lean();
-  for (const item of items) {
-    if (item.product_id) {
-      await models.Product.updateOne(
-        { _id: item.product_id, businessId: bId(req) },
-        [{ $set: { stock: { $max: [0, { $add: ['$stock', -item.qty] }] }, updated_at: nowLocal() } }]
-      );
-      await models.StockMovement.create({ businessId: bId(req), product_id: item.product_id, delta: -item.qty, reason: 'purchase-reversal', ref: purchase.purchase_no, created_at: nowLocal() });
+  db.transaction(() => {
+    const items = db.prepare('SELECT * FROM purchase_items WHERE business_id = ? AND purchase_id = ?').all(bId(req), id);
+    for (const item of items) {
+      if (item.product_id) {
+        db.prepare('UPDATE products SET stock = MAX(0, stock - ?), updated_at = ? WHERE id = ? AND business_id = ?')
+          .run(item.qty, nowLocal(), item.product_id, bId(req));
+        db.prepare('INSERT INTO stock_movements (id, business_id, product_id, delta, reason, ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(newId(), bId(req), item.product_id, -item.qty, 'purchase-reversal', purchase.purchase_no, nowLocal());
+      }
     }
-  }
-  await Promise.all([
-    models.Purchase.deleteOne({ _id: purchase._id }),
-    models.PurchaseItem.deleteMany({ businessId: bId(req), purchase_id: purchase._id }),
-  ]);
+    db.prepare('DELETE FROM purchase_items WHERE business_id = ? AND purchase_id = ?').run(bId(req), id);
+    db.prepare('DELETE FROM purchases WHERE id = ?').run(id);
+  })();
   res.json({ ok: true });
 }));
 
@@ -913,31 +831,28 @@ export const EXPENSE_CATEGORIES = ['Rent', 'Salary', 'Utilities', 'Transport', '
 
 app.get('/api/expenses', requireAuth, asyncRoute(async (req, res) => {
   const { q: search, category, month } = req.query;
-  const filter = { businessId: bId(req) };
+  const where = ['business_id = ?'];
+  const params = [bId(req)];
   if (search) {
-    const rx = new RegExp(escapeSearch(search), 'i');
-    filter.$or = [{ category: rx }, { notes: rx }];
+    const term = likeTerm(escapeSearch(search));
+    where.push("(lower(category) LIKE lower(?) ESCAPE '\\' OR lower(notes) LIKE lower(?) ESCAPE '\\')");
+    params.push(term, term);
   }
-  if (category) filter.category = new RegExp(escapeSearch(category), 'i');
+  if (category) { const term = likeTerm(escapeSearch(category)); where.push("lower(category) LIKE lower(?) ESCAPE '\\'"); params.push(term); }
   if (month && /^\d{4}-\d{2}$/.test(month)) {
     const [yy, mm] = month.split('-').map(Number);
     const next = new Date(yy, mm, 1); // first of next month
     const p = (n) => String(n).padStart(2, '0');
     const nextStamp = `${next.getFullYear()}-${p(next.getMonth() + 1)}-01 00:00:00`;
-    filter.date = { $gte: `${month}-01 00:00:00`, $lt: nextStamp };
+    where.push('date >= ? AND date < ?');
+    params.push(`${month}-01 00:00:00`, nextStamp);
   }
-  const rows = await models.Expense.find(filter).sort({ date: -1, _id: -1 }).limit(300).lean();
+  const rows = db.prepare(`SELECT * FROM expenses WHERE ${where.join(' AND ')} ORDER BY date DESC, seq DESC LIMIT 300`).all(...params);
   const curMonth = isoDate(new Date()).slice(0, 7);
-  const monthAgg = await models.Expense.aggregate([
-    { $match: { businessId: bId(req), date: { $gte: `${curMonth}-01 00:00:00` } } },
-    { $group: { _id: null, total: { $sum: '$amount' } } },
-  ]);
-  const byCategory = (await models.Expense.aggregate([
-    { $match: { businessId: bId(req), date: { $gte: `${curMonth}-01 00:00:00` } } },
-    { $group: { _id: '$category', total: { $sum: '$amount' } } },
-    { $sort: { total: -1 } },
-  ])).map((r) => ({ category: r._id, total: round2(r.total) }));
-  res.json({ rows: LAll(rows), monthTotal: round2(monthAgg[0]?.total || 0), byCategory });
+  const monthAgg = db.prepare('SELECT COALESCE(SUM(amount),0) AS total FROM expenses WHERE business_id = ? AND date >= ?').get(bId(req), `${curMonth}-01 00:00:00`);
+  const byCategory = db.prepare('SELECT category, COALESCE(SUM(amount),0) AS total FROM expenses WHERE business_id = ? AND date >= ? GROUP BY category ORDER BY total DESC')
+    .all(bId(req), `${curMonth}-01 00:00:00`).map((r) => ({ category: r.category, total: round2(r.total) }));
+  res.json({ rows: LAll(rows), monthTotal: round2(monthAgg.total), byCategory });
 }));
 
 const expenseSchema = z.object({
@@ -953,27 +868,29 @@ app.post('/api/expenses', requireAuth, asyncRoute(async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues?.[0]?.message || 'Check the expense.' });
   const d = parsed.data;
   const stamp = d.date || nowLocal();
-  const doc = await models.Expense.create({ businessId: bId(req), category: d.category, amount: d.amount, date: stamp, payment_method: d.payment_method, notes: d.notes, created_at: stamp });
-  res.status(201).json(J(doc));
+  const id = newId();
+  db.prepare('INSERT INTO expenses (id, business_id, category, amount, date, payment_method, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, bId(req), d.category, d.amount, stamp, d.payment_method, d.notes, stamp);
+  res.status(201).json(L(db.prepare('SELECT * FROM expenses WHERE id = ?').get(id)));
 }));
 
 app.put('/api/expenses/:id', requireAuth, asyncRoute(async (req, res) => {
   const { id } = req.params;
   if (!isValidId(id)) return res.status(400).json({ error: 'Bad expense id.' });
-  const existing = await models.Expense.findOne({ _id: asId(id), businessId: bId(req) });
+  const existing = db.prepare('SELECT * FROM expenses WHERE id = ? AND business_id = ?').get(id, bId(req));
   if (!existing) return res.status(404).json({ error: 'Expense not found.' });
   const parsed = expenseSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues?.[0]?.message || 'Check the expense.' });
   const d = parsed.data;
-  existing.set({ category: d.category, amount: d.amount, date: d.date || existing.date, payment_method: d.payment_method, notes: d.notes });
-  await existing.save();
-  res.json(J(existing));
+  db.prepare('UPDATE expenses SET category=?, amount=?, date=?, payment_method=?, notes=? WHERE id = ?')
+    .run(d.category, d.amount, d.date || existing.date, d.payment_method, d.notes, id);
+  res.json(L(db.prepare('SELECT * FROM expenses WHERE id = ?').get(id)));
 }));
 
 app.delete('/api/expenses/:id', requireAdmin, asyncRoute(async (req, res) => {
   const { id } = req.params;
   if (!isValidId(id)) return res.status(400).json({ error: 'Bad expense id.' });
-  await models.Expense.deleteOne({ _id: asId(id), businessId: bId(req) });
+  db.prepare('DELETE FROM expenses WHERE id = ? AND business_id = ?').run(id, bId(req));
   res.json({ ok: true });
 }));
 
@@ -988,20 +905,13 @@ function rangeOrDefault(req) {
 app.get('/api/reports/summary', requireAuth, asyncRoute(async (req, res) => {
   const { start, end, from, to } = rangeOrDefault(req);
   const id = bId(req);
-  const match = { businessId: id, date: { $gte: start, $lte: end } };
 
-  const [kpisAgg, items, expensesAgg] = await Promise.all([
-    models.Invoice.aggregate([
-      { $match: match },
-      { $group: { _id: null, invoices: { $sum: 1 }, revenue: { $sum: '$grand_total' }, discount: { $sum: '$discount' }, tax: { $sum: '$tax_total' }, collected: { $sum: '$paid' } } },
-    ]),
-    models.InvoiceItem.find(match).select('qty taxable tax_rate tax_amount line_total product_id name').lean(),
-    models.Expense.aggregate([
-      { $match: match },
-      { $group: { _id: null, total: { $sum: '$amount' } } },
-    ]),
-  ]);
-  const kpis = kpisAgg[0] || { invoices: 0, revenue: 0, discount: 0, tax: 0, collected: 0 };
+  const kpisAgg = db.prepare(`SELECT COUNT(*) AS invoices, COALESCE(SUM(grand_total),0) AS revenue,
+      COALESCE(SUM(discount),0) AS discount, COALESCE(SUM(tax_total),0) AS tax, COALESCE(SUM(paid),0) AS collected
+    FROM invoices WHERE business_id = ? AND date >= ? AND date <= ?`).get(id, start, end);
+  const items = db.prepare('SELECT qty, taxable, tax_rate, tax_amount, line_total, product_id, name, cost FROM invoice_items WHERE business_id = ? AND date >= ? AND date <= ?').all(id, start, end);
+  const expensesAgg = db.prepare('SELECT COALESCE(SUM(amount),0) AS total FROM expenses WHERE business_id = ? AND date >= ? AND date <= ?').get(id, start, end);
+  const kpis = kpisAgg || { invoices: 0, revenue: 0, discount: 0, tax: 0, collected: 0 };
 
   // unit cost snapshot lives on the item → profit is exact even after re-pricing
   let itemsSold = 0, grossProfitRaw = 0;
@@ -1022,55 +932,49 @@ app.get('/api/reports/summary', requireAuth, asyncRoute(async (req, res) => {
   const gst = [...gstMap.values()].map((g) => ({ rate: g.rate, taxable: round2(g.taxable), tax: round2(g.tax), cgst: round2(g.tax / 2), sgst: round2(g.tax / 2) }))
     .sort((a, b) => a.rate - b.rate);
 
-  const expenseTotal = expensesAgg[0]?.total || 0;
+  const expenseTotal = expensesAgg.total || 0;
   const grossProfit = round2(grossProfitRaw - kpis.discount);
 
   const days = Math.max(1, Math.round((parseLocalDay(to) - parseLocalDay(from)) / 86400000) + 1);
   const prevTo = parseLocalDay(from); prevTo.setDate(prevTo.getDate() - 1);
   const prevFrom = new Date(prevTo); prevFrom.setDate(prevFrom.getDate() - (days - 1));
   const prevRange = rangeBounds(isoDate(prevFrom), isoDate(prevTo));
-  const prevAgg = await models.Invoice.aggregate([
-    { $match: { businessId: id, date: { $gte: prevRange.start, $lte: prevRange.end } } },
-    { $group: { _id: null, revenue: { $sum: '$grand_total' }, invoices: { $sum: 1 } } },
-  ]);
-  const prev = prevAgg[0] || { revenue: 0, invoices: 0 };
+  const prevAgg = db.prepare('SELECT COALESCE(SUM(grand_total),0) AS revenue, COUNT(*) AS invoices FROM invoices WHERE business_id = ? AND date >= ? AND date <= ?').get(id, prevRange.start, prevRange.end);
 
-  const dailyRows = await models.Invoice.aggregate([
-    { $match: match },
-    { $group: { _id: { $substr: ['$date', 0, 10] }, total: { $sum: '$grand_total' }, invoices: { $sum: 1 } } },
-  ]);
+  const dailyRows = db.prepare(`SELECT substr(date, 1, 10) AS day, SUM(grand_total) AS total, COUNT(*) AS invoices
+    FROM invoices WHERE business_id = ? AND date >= ? AND date <= ? GROUP BY day`).all(id, start, end);
   const byDay = [];
   for (let d = parseLocalDay(from); d <= parseLocalDay(to); d.setDate(d.getDate() + 1)) {
     const key = isoDate(d);
-    const found = dailyRows.find((r) => r._id === key);
+    const found = dailyRows.find((r) => r.day === key);
     byDay.push({ day: key, total: found ? round2(found.total) : 0, invoices: found ? found.invoices : 0 });
   }
 
-  const byPayment = (await models.Invoice.aggregate([
-    { $match: match },
-    { $group: { _id: '$payment_method', total: { $sum: '$grand_total' }, n: { $sum: 1 } } },
-    { $sort: { total: -1 } },
-  ])).map((r) => ({ method: r._id, total: round2(r.total), n: r.n }));
+  const byPayment = db.prepare(`SELECT payment_method AS method, SUM(grand_total) AS total, COUNT(*) AS n
+    FROM invoices WHERE business_id = ? AND date >= ? AND date <= ? GROUP BY payment_method ORDER BY total DESC`)
+    .all(id, start, end).map((r) => ({ method: r.method, total: round2(r.total), n: r.n }));
 
   // category revenue — needs product → category resolution; fetch maps once
-  const productIds = [...new Set(items.filter((i) => i.product_id).map((i) => String(i.product_id)))];
-  const products = productIds.length
-    ? await models.Product.find({ businessId: id, _id: { $in: productIds.map(asId) } }).select('category_id').lean()
-    : [];
-  const catIds = [...new Set(products.filter((p) => p.category_id).map((p) => String(p.category_id)))];
-  const categories = catIds.length
-    ? await models.Category.find({ businessId: id, _id: { $in: catIds.map(asId) } }).lean()
-    : [];
-  const catById = new Map(categories.map((c) => [String(c._id), c]));
-  const prodCat = new Map(products.map((p) => [String(p._id), p.category_id ? catById.get(String(p.category_id)) : null]));
+  const productIds = [...new Set(items.filter((i) => i.product_id).map((i) => i.product_id))];
   const catMap = new Map();
-  for (const it of items) {
-    const cat = it.product_id ? prodCat.get(String(it.product_id)) : null;
-    const key = cat ? cat.name : 'Uncategorised';
-    const color = cat ? cat.color : '#8a93a6';
-    const cur = catMap.get(key) || { category: key, color, revenue: 0 };
-    cur.revenue += it.line_total;
-    catMap.set(key, cur);
+  if (productIds.length) {
+    const placeholders = productIds.map(() => '?').join(',');
+    const products = db.prepare(`SELECT id, category_id FROM products WHERE business_id = ? AND id IN (${placeholders})`).all(id, ...productIds);
+    const prodCatId = new Map(products.map((p) => [p.id, p.category_id]));
+    const catIds = [...new Set(products.map((p) => p.category_id).filter(Boolean))];
+    const catById = new Map();
+    if (catIds.length) {
+      const cph = catIds.map(() => '?').join(',');
+      for (const c of db.prepare(`SELECT * FROM categories WHERE business_id = ? AND id IN (${cph})`).all(id, ...catIds)) catById.set(c.id, c);
+    }
+    for (const it of items) {
+      const cat = it.product_id ? catById.get(prodCatId.get(it.product_id)) : null;
+      const key = cat ? cat.name : 'Uncategorised';
+      const color = cat ? cat.color : '#8a93a6';
+      const cur = catMap.get(key) || { category: key, color, revenue: 0 };
+      cur.revenue += it.line_total;
+      catMap.set(key, cur);
+    }
   }
   const byCategory = [...catMap.values()].map((c) => ({ ...c, revenue: round2(c.revenue) })).sort((a, b) => b.revenue - a.revenue);
 
@@ -1086,17 +990,15 @@ app.get('/api/reports/summary', requireAuth, asyncRoute(async (req, res) => {
       grossProfit,
       netProfit: round2(grossProfit - expenseTotal),
     },
-    previous: { revenue: round2(prev.revenue), invoices: prev.invoices },
+    previous: { revenue: round2(prevAgg.revenue), invoices: prevAgg.invoices },
     byDay, byPayment, topProducts, byCategory, gst,
   });
 }));
 
 app.get('/api/reports/export', requireAuth, asyncRoute(async (req, res) => {
   const { start, end, from, to } = rangeOrDefault(req);
-  const rows = await models.Invoice.find({ businessId: bId(req), date: { $gte: start, $lte: end } })
-    .sort({ date: 1, _id: 1 })
-    .select('invoice_no date customer_name subtotal discount tax_total grand_total paid status payment_method')
-    .lean();
+  const rows = db.prepare(`SELECT invoice_no, date, customer_name, subtotal, discount, tax_total, grand_total, paid, status, payment_method
+    FROM invoices WHERE business_id = ? AND date >= ? AND date <= ? ORDER BY date ASC, seq ASC`).all(bId(req), start, end);
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const header = ['Invoice No', 'Date', 'Customer', 'Subtotal', 'Discount', 'Tax', 'Grand Total', 'Paid', 'Balance', 'Status', 'Payment Method'];
   const lines = [header.map(esc).join(',')];
@@ -1109,17 +1011,40 @@ app.get('/api/reports/export', requireAuth, asyncRoute(async (req, res) => {
 }));
 
 // ============================================================ settings & backup
-const BACKUP_COLLECTIONS = ['categories', 'products', 'customers', 'suppliers', 'invoices', 'invoice_items', 'payments', 'purchases', 'purchase_items', 'expenses', 'stock_movements', 'counters'];
-const collectionFor = {
-  categories: models.Category, products: models.Product, customers: models.Customer, suppliers: models.Supplier,
-  invoices: models.Invoice, invoice_items: models.InvoiceItem, payments: models.Payment,
-  purchases: models.Purchase, purchase_items: models.PurchaseItem, expenses: models.Expense,
-  stock_movements: models.StockMovement, counters: models.Counter,
+const BACKUP_TABLES = ['categories', 'products', 'customers', 'suppliers', 'invoices', 'invoice_items', 'payments', 'purchases', 'purchase_items', 'expenses', 'stock_movements', 'counters'];
+const TABLE_COLUMNS = {
+  categories: ['id', 'name', 'color', 'created_at'],
+  products: ['id', 'sku', 'barcode', 'name', 'category_id', 'unit', 'price', 'cost', 'tax_rate', 'stock', 'reorder_level', 'favorite', 'created_at', 'updated_at'],
+  customers: ['id', 'name', 'phone', 'email', 'gstin', 'address', 'city', 'notes', 'created_at'],
+  suppliers: ['id', 'name', 'phone', 'email', 'gstin', 'address', 'city', 'notes', 'created_at'],
+  invoices: ['id', 'invoice_no', 'customer_id', 'customer_name', 'is_interstate', 'date', 'subtotal', 'discount', 'taxable', 'cgst', 'sgst', 'igst', 'tax_total', 'grand_total', 'paid', 'payment_method', 'status', 'notes', 'created_by', 'created_at'],
+  invoice_items: ['id', 'invoice_id', 'product_id', 'name', 'qty', 'price', 'cost', 'discount', 'tax_rate', 'taxable', 'tax_amount', 'line_total', 'date'],
+  payments: ['id', 'invoice_id', 'amount', 'method', 'note', 'date'],
+  purchases: ['id', 'purchase_no', 'supplier_id', 'supplier_name', 'date', 'subtotal', 'tax_total', 'grand_total', 'paid', 'status', 'notes', 'created_at'],
+  purchase_items: ['id', 'purchase_id', 'product_id', 'name', 'qty', 'cost', 'tax_rate', 'taxable', 'tax_amount', 'line_total'],
+  expenses: ['id', 'category', 'amount', 'date', 'payment_method', 'notes', 'created_at'],
+  stock_movements: ['id', 'product_id', 'delta', 'reason', 'ref', 'created_at'],
+  counters: ['key', 'value'],
 };
+const BOOL_COLUMNS = new Set(['favorite', 'is_interstate', 'tax_inclusive']);
+const NUMERIC_COLUMNS = new Set(['price', 'cost', 'tax_rate', 'stock', 'reorder_level', 'qty', 'discount', 'amount', 'delta', 'subtotal', 'taxable', 'tax_amount', 'line_total', 'grand_total', 'paid', 'tax_total', 'cgst', 'sgst', 'igst', 'value', 'default_tax']);
+const BUSINESS_RESTORE_COLUMNS = ['name', 'owner_name', 'email', 'phone', 'address', 'city', 'state', 'pincode', 'gstin', 'invoice_prefix', 'purchase_prefix', 'upi_id', 'currency', 'tax_inclusive', 'default_tax', 'footer_note', 'terms', 'plan', 'trial_ends_at'];
+const ID_DOMAINS = ['categories', 'products', 'customers', 'suppliers', 'invoices', 'purchases'];
+const FK_REWRITE = [
+  ['products', 'category_id', 'categories'],
+  ['invoices', 'customer_id', 'customers'],
+  ['invoice_items', 'invoice_id', 'invoices'],
+  ['invoice_items', 'product_id', 'products'],
+  ['payments', 'invoice_id', 'invoices'],
+  ['purchases', 'supplier_id', 'suppliers'],
+  ['purchase_items', 'purchase_id', 'purchases'],
+  ['purchase_items', 'product_id', 'products'],
+  ['stock_movements', 'product_id', 'products'],
+];
 
 app.get('/api/settings', requireAuth, asyncRoute(async (req, res) => {
-  const business = await models.Business.findById(bId(req)).lean();
-  res.json(L(business));
+  const business = db.prepare('SELECT * FROM businesses WHERE id = ?').get(bId(req));
+  res.json(ser(business));
 }));
 
 const settingsSchema = z.object({
@@ -1144,62 +1069,118 @@ app.put('/api/settings', requireAdmin, asyncRoute(async (req, res) => {
   const parsed = settingsSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues?.[0]?.message || 'Check the settings.' });
   const d = parsed.data;
-  const business = await models.Business.findByIdAndUpdate(
-    bId(req),
-    { $set: { ...d, gstin: d.gstin.toUpperCase(), invoice_prefix: d.invoice_prefix.toUpperCase(), purchase_prefix: d.purchase_prefix.toUpperCase() } },
-    { new: true, runValidators: true }
-  ).lean();
-  res.json(L(business));
+  db.prepare(`UPDATE businesses SET name=?, owner_name=?, email=?, phone=?, address=?, city=?, state=?, pincode=?, gstin=?, invoice_prefix=?, purchase_prefix=?, upi_id=?, currency=?, footer_note=?, terms=? WHERE id = ?`)
+    .run(d.name, d.owner_name, d.email, d.phone, d.address, d.city, d.state, d.pincode, d.gstin.toUpperCase(), d.invoice_prefix.toUpperCase(), d.purchase_prefix.toUpperCase(), d.upi_id, d.currency, d.footer_note, d.terms, bId(req));
+  res.json(ser(db.prepare('SELECT * FROM businesses WHERE id = ?').get(bId(req))));
 }));
 
 // wipe all data in this workspace but keep users + business profile (admin; destructive)
 app.post('/api/settings/clear-data', requireAdmin, asyncRoute(async (req, res) => {
-  await clearBusinessData(bId(req));
+  clearBusinessData(bId(req));
   res.json({ ok: true });
 }));
 
 app.get('/api/backup', requireAdmin, asyncRoute(async (req, res) => {
   const data = {};
-  data.business = [await models.Business.findById(bId(req)).lean()];
-  data.users = await models.User.find({ businessId: bId(req) }).select('+password_hash').lean();
-  await Promise.all(BACKUP_COLLECTIONS.map(async (name) => {
-    data[name] = await collectionFor[name].find({ businessId: bId(req) }).lean();
-  }));
+  data.business = [ser(db.prepare('SELECT * FROM businesses WHERE id = ?').get(bId(req)))];
+  data.users = serAll(db.prepare('SELECT * FROM users WHERE business_id = ?').all(bId(req)));
+  for (const name of BACKUP_TABLES) {
+    data[name] = serAll(db.prepare(`SELECT * FROM ${name} WHERE business_id = ?`).all(bId(req)));
+  }
   res.setHeader('Content-Disposition', `attachment; filename="shopdesk-backup-${isoDate(new Date())}.json"`);
-  res.json({ app: 'shopdesk', version: 3, exported_at: new Date().toISOString(), data });
+  res.json({ app: 'shopdesk', version: 4, exported_at: new Date().toISOString(), data });
 }));
+
+const normDoc = (doc) => {
+  if (!doc || typeof doc !== 'object') return null;
+  const out = { ...doc };
+  if (out.id == null && out._id != null) out.id = String(out._id);
+  delete out._id; delete out.__v; delete out.businessId; delete out.business_id; delete out.seq;
+  for (const col of BOOL_COLUMNS) if (out[col] != null) out[col] = out[col] ? 1 : 0;
+  for (const col of NUMERIC_COLUMNS) if (out[col] != null) out[col] = Number(out[col]) || 0;
+  return out;
+};
 
 app.post('/api/restore', requireAdmin, asyncRoute(async (req, res) => {
   const body = req.body;
   if (!body || typeof body !== 'object' || !body.data || typeof body.data !== 'object') {
-    return res.status(400).json({ error: 'Not a valid shopdesk backup file (expected v3 export).' });
+    return res.status(400).json({ error: 'Not a valid shopdesk backup file (expected a shopdesk export).' });
   }
-  if (body.version && body.version !== 3) {
-    return res.status(400).json({ error: 'That backup was made with an older shopdesk (SQLite era). It can’t be imported into MongoDB shopdesk.' });
+  if (body.version && ![3, 4].includes(body.version)) {
+    return res.status(400).json({ error: `That backup was made with an unsupported shopdesk version (v${body.version}).` });
   }
-  const missing = ['business', 'users', ...BACKUP_COLLECTIONS].filter((t) => !Array.isArray(body.data[t]));
+  const missing = ['business', 'users', ...BACKUP_TABLES].filter((t) => !Array.isArray(body.data[t]));
   if (missing.length) return res.status(400).json({ error: `Backup is missing sections: ${missing.join(', ')}` });
 
   const id = bId(req);
   try {
-    // map old/foreign ids → same ids (kept), but force tenancy back to this workspace
-    await models.Session.deleteMany({ businessId: id });
-    await Promise.all(BACKUP_COLLECTIONS.map((name) => collectionFor[name].deleteMany({ businessId: id })));
-    await models.User.deleteMany({ businessId: id });
+    // 1. normalize every row; keep valid 24-hex ids, mint new ones otherwise
+    const sections = {};
+    for (const name of BACKUP_TABLES) sections[name] = body.data[name].map(normDoc).filter(Boolean);
+    const users = body.data.users.map(normDoc).filter(Boolean);
+    const businessRow = normDoc(body.data.business[0]) || {};
 
-    const strip = (doc) => {
-      const { _id, __v, businessId, ...rest } = doc;
-      return { ...rest, ...(isValidId(_id) || mongoose.Types.ObjectId.isValid(_id) ? { _id: new mongoose.Types.ObjectId(String(_id)) } : {}), businessId: id };
-    };
-    const [biz] = body.data.business.map((d) => { const { _id, ...rest } = d; return rest; });
-    if (biz) await models.Business.findByIdAndUpdate(id, { $set: biz }, { runValidators: false }).catch(() => {});
-
-    if (body.data.users.length) await models.User.insertMany(body.data.users.map((u) => strip(u)), { ordered: false });
-    for (const name of BACKUP_COLLECTIONS) {
-      const rows = body.data[name];
-      if (!rows.length) continue;
-      await collectionFor[name].insertMany(rows.map(strip), { ordered: false });
+    const idMaps = {};
+    for (const table of ID_DOMAINS) {
+      const map = new Map();
+      for (const row of sections[table]) {
+        const oldId = row.id ? String(row.id) : null;
+        const newRowId = oldId && isValidId(oldId) ? oldId : newId();
+        row.id = newRowId;
+        if (oldId) map.set(oldId, newRowId);
+      }
+      idMaps[table] = map;
     }
+    for (const row of users) row.id = row.id && isValidId(String(row.id)) ? String(row.id) : newId();
+    for (const [table, col, domain] of FK_REWRITE) {
+      for (const row of sections[table]) {
+        const v = row[col];
+        if (v == null || v === '') { row[col] = null; continue; }
+        row[col] = idMaps[domain].get(String(v)) ?? (isValidId(String(v)) ? String(v) : null);
+      }
+    }
+
+    // 2. wipe this workspace, then import inside one transaction
+    db.transaction(() => {
+      db.prepare('DELETE FROM sessions WHERE business_id = ?').run(id);
+      for (const name of [...BACKUP_TABLES].reverse()) {
+        db.prepare(`DELETE FROM ${name} WHERE business_id = ?`).run(id);
+      }
+      db.prepare('DELETE FROM users WHERE business_id = ?').run(id);
+
+      const bizUpdate = {};
+      for (const col of BUSINESS_RESTORE_COLUMNS) if (businessRow[col] !== undefined) bizUpdate[col] = businessRow[col];
+      if (bizUpdate.gstin) bizUpdate.gstin = String(bizUpdate.gstin).toUpperCase();
+      if (bizUpdate.invoice_prefix) bizUpdate.invoice_prefix = String(bizUpdate.invoice_prefix).toUpperCase();
+      if (bizUpdate.purchase_prefix) bizUpdate.purchase_prefix = String(bizUpdate.purchase_prefix).toUpperCase();
+      if (bizUpdate.tax_inclusive != null) bizUpdate.tax_inclusive = bizUpdate.tax_inclusive ? 1 : 0;
+      if (Object.keys(bizUpdate).length) {
+        const cols = Object.keys(bizUpdate);
+        db.prepare(`UPDATE businesses SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).run(...cols.map((c) => bizUpdate[c]), id);
+      }
+
+      const insert = (table, row, extraCols = []) => {
+        const cols = TABLE_COLUMNS[table].filter((c) => row[c] !== undefined);
+        const finalCols = [...cols, ...extraCols];
+        const values = [...cols.map((c) => row[c]), ...extraCols.map(() => id)];
+        db.prepare(`INSERT INTO ${table} (${[...cols, ...extraCols.map(() => 'business_id')].join(', ')}) VALUES (${finalCols.map(() => '?').join(', ')})`).run(...values);
+      };
+      for (const row of users) {
+        if (!row.email || !row.password_hash) continue;
+        db.prepare('INSERT INTO users (id, business_id, name, email, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(row.id, id, row.name ?? 'User', String(row.email).toLowerCase(), row.password_hash, row.role === 'admin' ? 'admin' : 'staff', row.created_at || nowLocal());
+      }
+      for (const name of BACKUP_TABLES) {
+        for (const row of sections[name]) {
+          if (name === 'counters') {
+            db.prepare('INSERT INTO counters (business_id, key, value) VALUES (?, ?, ?) ON CONFLICT(business_id, key) DO UPDATE SET value = excluded.value')
+              .run(id, row.key, Number(row.value) || 0);
+            continue;
+          }
+          insert(name, { ...row, id: row.id || newId(), created_at: row.created_at || nowLocal(), updated_at: row.updated_at || nowLocal() }, ['business_id']);
+        }
+      }
+    })();
     res.json({ ok: true });
   } catch (err) {
     console.error('Restore failed:', err);
@@ -1212,13 +1193,11 @@ app.get('/api/search', requireAuth, asyncRoute(async (req, res) => {
   const search = String(req.query.q || '').trim();
   if (search.length < 2) return res.json({ products: [], customers: [], invoices: [] });
   const id = bId(req);
-  const rx = new RegExp(escapeRegExp(search), 'i');
-  const [products, customers, invoices] = await Promise.all([
-    models.Product.find({ businessId: id, $or: [{ name: rx }, { sku: rx }, { barcode: rx }] }).sort({ name: 1 }).limit(6).select('name sku price stock unit').lean(),
-    models.Customer.find({ businessId: id, $or: [{ name: rx }, { phone: rx }] }).sort({ name: 1 }).limit(5).select('name phone').lean(),
-    models.Invoice.find({ businessId: id, $or: [{ invoice_no: rx }, { customer_name: rx }] }).sort({ _id: -1 }).limit(5).select('invoice_no customer_name grand_total status date').lean(),
-  ]);
-  res.json({ products: LAll(products), customers: LAll(customers), invoices: LAll(invoices) });
+  const term = likeTerm(escapeSearch(search));
+  const products = db.prepare("SELECT name, sku, price, stock, unit FROM products WHERE business_id = ? AND (lower(name) LIKE lower(?) ESCAPE '\\' OR lower(sku) LIKE lower(?) ESCAPE '\\' OR lower(barcode) LIKE lower(?) ESCAPE '\\') ORDER BY name ASC LIMIT 6").all(id, term, term, term);
+  const customers = db.prepare("SELECT name, phone FROM customers WHERE business_id = ? AND (lower(name) LIKE lower(?) ESCAPE '\\' OR lower(phone) LIKE lower(?) ESCAPE '\\') ORDER BY name ASC LIMIT 5").all(id, term, term);
+  const invoices = db.prepare("SELECT id, invoice_no, customer_name, grand_total, status, date FROM invoices WHERE business_id = ? AND (lower(invoice_no) LIKE lower(?) ESCAPE '\\' OR lower(customer_name) LIKE lower(?) ESCAPE '\\') ORDER BY seq DESC LIMIT 5").all(id, term, term);
+  res.json({ products: serAll(products), customers: serAll(customers), invoices: serAll(invoices) });
 }));
 
 // ============================================================ UPI QR for billing
@@ -1226,7 +1205,7 @@ const qrCache = new Map();
 app.get('/api/pay-qr', requireAuth, asyncRoute(async (req, res) => {
   const amount = Math.max(0, Number(req.query.amount) || 0);
   const note = String(req.query.note || 'Bill').slice(0, 60);
-  const business = await models.Business.findById(bId(req)).select('name upi_id').lean();
+  const business = db.prepare('SELECT name, upi_id FROM businesses WHERE id = ?').get(bId(req));
   const upi = business?.upi_id || 'shopdesk@upi';
   const key = `${upi}|${amount.toFixed(2)}|${note}`;
   let dataUrl = qrCache.get(key);

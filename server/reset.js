@@ -1,23 +1,28 @@
-// shopdesk — workspace data reset. Wipes every tenant-owned collection for a
+// shopdesk — workspace data reset. Wipes every tenant-owned table for a
 // workspace while keeping the user accounts and the business profile.
-import { models } from './db.js';
+import { db } from './db.js';
 
-const WORKSPACE_COLLECTIONS = [
-  models.Payment,
-  models.InvoiceItem,
-  models.Invoice,
-  models.PurchaseItem,
-  models.Purchase,
-  models.Expense,
-  models.StockMovement,
-  models.Product,
-  models.Category,
-  models.Customer,
-  models.Supplier,
-  models.Counter,
+const WORKSPACE_TABLES = [
+  'payments',
+  'invoice_items',
+  'invoices',
+  'purchase_items',
+  'purchases',
+  'expenses',
+  'stock_movements',
+  'products',
+  'categories',
+  'customers',
+  'suppliers',
+  'counters',
 ];
 
-/** Delete every workspace-owned document. Users and the business profile survive. */
-export async function clearBusinessData(businessId) {
-  await Promise.all(WORKSPACE_COLLECTIONS.map((Model) => Model.deleteMany({ businessId })));
+/** Delete every workspace-owned row. Users and the business profile survive. */
+export function clearBusinessData(businessId) {
+  const tx = db.transaction(() => {
+    for (const table of WORKSPACE_TABLES) {
+      db.prepare(`DELETE FROM ${table} WHERE business_id = ?`).run(businessId);
+    }
+  });
+  tx();
 }

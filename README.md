@@ -1,66 +1,46 @@
 # shopdesk
 
-**Every business. One desk. Now on the web.**
+**Every business. One desk. Now on the desktop.**
 
-shopdesk is a cloud billing + inventory suite for **every kind of business** — kirana stores, pharmacies, electronics shops, bakeries, boutiques, cafes, hardware and wholesale. Full GST tax invoicing, barcode-fast POS, live stock control, udhaar (credit) khata, expense bookkeeping and accountant-ready reports — multi-tenant, signup in a minute, hosted anywhere Node runs.
+shopdesk is a billing + inventory suite for **every kind of business** — kirana stores, pharmacies, electronics shops, bakeries, boutiques, cafes, hardware and wholesale. Full GST tax invoicing, barcode-fast POS, live stock control, udhaar (credit) khata, expense bookkeeping and accountant-ready reports. It runs **entirely on your computer**: no internet connection, no cloud account, no subscription. Double-click the shopdesk icon and your shop opens.
 
-This is the **v3.1 SaaS edition**: MongoDB + Vercel serverless, one click from this repo to a live deployment. No demo accounts, no pre-baked data — create your workspace and it starts empty, exactly how a fresh shop should.
+This is the **v4.0 desktop edition**: an Electron desktop app with a local SQLite database stored in the app's data folder on your machine. No MongoDB, no Vercel, no internet is required — the only network calls the app ever makes would be optional Google Fonts loads (it works fully offline without them). No demo accounts, no pre-baked data — create your workspace and it starts empty, exactly how a fresh shop should.
 
 ---
 
-## Deploy to Vercel (5 minutes)
+## Install & run (the double-click experience)
 
-**1. Create a free MongoDB Atlas cluster** — [cloud.mongodb.com](https://cloud.mongodb.com) → free M0 tier → create a database user → get the connection string. In **Network Access**, allow `0.0.0.0/0` (Vercel's serverless IPs are dynamic), or use Vercel's private networking if you're on Enterprise.
+**Option A — Windows installer (recommended)**
 
-```
-mongodb+srv://<user>:<password>@<cluster>.mongodb.net/shopdesk?retryWrites=true&w=majority
-```
+1. Get `shopdesk Setup <version>.exe` (or `shopdesk-portable.exe`) from the `release/` folder produced by `npm run dist`.
+2. Double-click it. The installer creates a desktop shortcut and a Start Menu entry.
+3. Launch **shopdesk**. Create your workspace (business name, your name, email, password) — the counter is yours.
 
-**2. Import this repo into Vercel** — [vercel.com/new](https://vercel.com/new) → pick the repo. Vercel detects Vite automatically; `vercel.json` already wires the SPA fallback and the serverless API.
+Your data lives in one file: `shopdesk.db` inside the app's user-data folder (`%APPDATA%/shopdesk` on Windows). **Back it up with Settings → Backup & restore (or the equivalent JSON export) — it is the single source of truth.** You can also just copy `shopdesk.db`.
 
-**3. Add one environment variable** in the Vercel project → Settings → Environment Variables:
+**Option B — run from source (any OS with Node 20+)**
 
-| Name          | Value                         |
-|---------------|-------------------------------|
-| `MONGODB_URI` | your Atlas connection string  |
-
-**4. Deploy.** That's it. `npm run build` builds the SPA; `api/[...slug].js` serves every `/api/*` request as a function; `dist/` is served statically.
-
-**5. Open the deployed URL and create your workspace.** Sign up with your business name, your name and a login — your shop is live, empty and yours.
-
-> Prefer to verify before/instead of Vercel? See **Verify the connection locally** below — 15 lines of Node, no extra tooling.
-
-### Connecting MongoDB — exact steps
-
-shopdesk stores everything in one MongoDB database. Any reachable MongoDB 5+ works; **Atlas M0 (free) is the recommended path**.
-
-**A. Atlas (cloud, recommended)**
-1. Sign up at [cloud.mongodb.com](https://cloud.mongodb.com) and create a **free M0 cluster** (any region close to your users).
-2. Under **Database Access**, add a database user (username + a strong password). Save these.
-3. Under **Network Access**, add IP `0.0.0.0/0` (Vercel functions have dynamic IPs).
-4. Click **Connect → Drivers → Node.js** and copy the connection string. It looks like:
-   `mongodb+srv://<dbUser>:<dbPassword>@<cluster>.mongodb.net/shopdesk?retryWrites=true&w=majority`
-   (Put your real password in place of `<dbPassword>`; the `shopdesk` path segment names the database.)
-5. **Vercel**: Project → Settings → Environment Variables → add `MONGODB_URI` = that string → **Redeploy** (env changes need a fresh deploy).
-6. (Optional, to also run it on your machine) put the same line in `.env` next to `package.json` (`MONGODB_URI=mongodb+srv://...`) — `npm start` loads it automatically.
-7. Verify: `curl https://<your-app>/api/ready` → `{"ok":true,"db":"up"}` (503 with a hint if the string is wrong), and the signup page loads at `/login`.
-
-**B. Verify the connection locally (no Vercel needed)**
 ```bash
-MONGODB_URI="mongodb+srv://..." npm start   # local server on :8787, SPA + API from one port
-curl http://127.0.0.1:8787/api/ready        # {"ok":true,"db":"up"} means the URI works
-npm test                                     # no DB needed
-MONGODB_URI="mongodb+srv://..." npm run test:smoke   # renders every route against your DB
+npm install
+npm run build   # build the UI once
+npm start       # serves the app on http://127.0.0.1:8787
 ```
 
-> The app creates its collections, indexes and TTL session store automatically on first connection — there is no migration step. If `MONGODB_URI` is missing, the UI loads but every API call fails fast with a clear error instead of starting empty.
+**Build the Windows .exe yourself** (needs internet access on the build machine, one time):
+
+```bash
+npm install          # downloads Electron
+npm run dist         # → release/shopdesk Setup 4.0.0-local.exe  +  release/shopdesk-portable.exe
+```
+
+`electron-builder` fetches the Electron/Windows toolchain from GitHub on first build; everything after cached is offline.
 
 ---
 
 ## Local development
 
 Frontend HMR: `npm run dev:client` (Vite on :5173, proxies `/api` → :8787) + `npm run dev` (API on :8787).
-`npm start` serves the production build and the API from one port (:8787). This path exists for one purpose: **verifying your `MONGODB_URI` and the app before/while wiring up Vercel.**
+`npm start` serves the production build and the API from one port (:8787). `npm run electron:dev` opens the desktop shell against the local build.
 
 ---
 
@@ -82,12 +62,12 @@ Frontend HMR: `npm run dev:client` (Vite on :5173, proxies `/api` → :8787) + `
 - **Expenses** — month ledger with categories and breakdown.
 - **Reports & GST** — Today/7D/30D/90D/FY 26–27/custom ranges, revenue/bills/avg-bill/items/tax KPIs with previous-period delta, daily revenue curve, payment-mix donut, top products, revenue by category, **CGST/SGST-wise GST summary**, CSV export.
 
-### Platform (the SaaS part)
-- **Multi-tenant workspaces** — every signup gets an isolated shop; all queries are scoped by `businessId` with compound unique indexes, so SKUs and bill numbers can repeat across tenants.
-- **Signup & auth** — business + owner created in one step; every workspace starts empty. Scrypt password hashing, httpOnly session cookies (30-day TTL index), owner/staff roles, rate-limited login.
-- **Backup & restore** — one-click JSON export of the whole workspace; restore replaces only your workspace. v3 format (Mongo); the old SQLite-era v2 backups are rejected with a clear message.
+### Platform (the desktop part)
+- **Your data, your machine** — everything is stored in one SQLite file on this computer. Stock decrements are guarded at the SQL level inside real transactions; a failed sale rolls back automatically. Bill numbering uses an atomic per-workspace counter. Sessions live in the database (30-day expiry).
+- **Signup & auth** — business + owner created in one step; every workspace starts empty. Scrypt password hashing, httpOnly session cookies, owner/staff roles, rate-limited login.
+- **Backup & restore** — one-click JSON export of the whole workspace; restore replaces only your workspace. Accepts v3 (Mongo-era) and v4 (desktop) exports — ids are remapped safely. The file contains password hashes — treat it like a secret.
 - **Workspace lifecycle** — admin-only **Clear all data**: wipe bills, products, customers and stock in this workspace for a fresh start. Keeps logins and the business profile.
-- **Plans** — every workspace starts on `trial` (14 days, all features, no card). Plan badge lives in Settings → Your account. (Billing is intentionally not faked — wire Stripe before charging anyone.)
+- **Plans** — every workspace starts on `trial` (14 days, all features, no card). Plan badge lives in Settings → Your account. (No billing is wired — this is a local single-machine app.)
 - **The vibe, your way** — aurora gradient field, film grain, floating receipt on the hero, word-rotating business types, animated KPIs, spring modals/toasts, confetti on every sale, ⌘K/Ctrl+K palette — plus synthesized UI sounds (chime on sale, coin on payment, gentle error buzz). **Everything is adjustable in Settings → Appearance & feel**: System/Dark/Light theme, five accent packs, comfortable/compact density, full/reduced motion, sound on/off with volume. Saved on your device, never forced.
 
 ---
@@ -97,29 +77,32 @@ Frontend HMR: `npm run dev:client` (Vite on :5173, proxies `/api` → :8787) + `
 | Layer     | Choice |
 |-----------|--------|
 | Frontend  | React 19, React Router 7, framer-motion, lucide-react, hand-rolled SVG charts & CSS design system |
-| Backend   | Express 5 (ESM), zod validation — **the same app** locally and as a Vercel function (`api/[...slug].js`) |
-| Storage   | MongoDB via Mongoose 8 — per-tenant documents, string `id` exposed everywhere, atomic counters for bill/purchase numbers, TTL sessions, stock guarded by atomic `$inc` with compensation |
-| Hosting   | Vercel — static SPA (`dist/`) + serverless API (`api/[...slug].js`), MongoDB Atlas for data |
-| Tests     | `node --test` — billing math unit tests + API route-table/auth tests (no DB) · `tests/smoke.mjs` renders every route in jsdom against a live server |
+| Backend   | Express 5 (ESM), zod validation — runs in-process inside the Electron main process (desktop) or standalone via `node server/index.js` (dev) |
+| Storage   | SQLite via sql.js (pure JS/WASM — no native module, no database server). One file: `shopdesk.db` in the app user-data folder. Writes are exported atomically (tmp file + rename) after every statement/transaction |
+| Shell     | Electron — its own window, no browser needed. The SPA is served from the bundled `dist/` by the in-process Express API |
+| Packaging | electron-builder → Windows NSIS installer (`shopdesk Setup ….exe`) and portable (`shopdesk-portable.exe`) |
+| Tests     | `node --test` — billing math unit tests · API route-table/auth tests · **full integration suite** that signs up a workspace and exercises the whole counter flow against the real database |
 
 ### Scripts
 
 ```bash
 npm run dev           # API server (+ serves dist/ if built), .env auto-loaded
 npm run dev:client    # Vite HMR on :5173, proxies /api → :8787
+npm run electron:dev  # open the desktop shell locally
 npm run build         # production SPA build → dist/
-npm start             # serve API + SPA on :8787 (local verification)
-npm test              # unit + API-surface tests (no database required)
-npm run test:smoke    # render every route against a running server (needs MONGODB_URI)
+npm start             # serve API + SPA on :8787
+npm test              # unit + API surface + integration tests (no DB needed, uses in-memory SQLite)
+npm run test:smoke    # render every route against a running server
+npm run dist          # build SPA + package Windows .exe (needs internet for Electron download)
+npm run dist:dir      # package without installer (fast sanity check)
 ```
 
 ### Environment variables
 
-| Name              | Required | Default                            | Purpose |
-|-------------------|----------|------------------------------------|---------|
-| `MONGODB_URI`     | yes (prod) | `mongodb://127.0.0.1:27017/shopdesk` | MongoDB connection string |
-| `MONGODB_MAX_POOL`| no       | `5`                                | pool size per serverless instance |
-| `PORT`            | no       | `8787`                             | local verification port |
+| Name           | Required | Default                        | Purpose |
+|----------------|----------|--------------------------------|---------|
+| `SHOPDESK_DB`  | no       | `./data/shopdesk.db` (dev) · `<userData>/shopdesk.db` (desktop) | SQLite file location; `:memory:` for tests |
+| `PORT`         | no       | `8787`                         | port for `npm start` / dev |
 
 ### API sketch
 
@@ -138,35 +121,35 @@ GET  /api/backup · POST /api/restore · GET /api/search (⌘K) · GET /api/pay-
 
 ### Backup format
 
-`GET /api/backup` → `{ app: 'shopdesk', version: 3, exported_at, data: { business, users, categories, … } }`. The file contains password hashes — treat it like a secret. v2 (SQLite-era) backups are rejected explicitly.
+`GET /api/backup` → `{ app: 'shopdesk', version: 4, exported_at, data: { business, users, categories, … } }`. The file contains password hashes — treat it like a secret. v3 (Mongo-era) exports are accepted on restore and remapped to safe ids.
 
 ### Project layout
 
 ```
-api/[...slug].js   Vercel serverless entry (wraps the Express app, cached Mongo connection)
-server/            app.js (routes) · index.js (local verification entry) · db.js (models) · auth.js · reset.js · billing.js
-src/               React SPA (store, api client, pages, components, design system, WebAudio sound kit)
-tests/             billing unit tests · API surface tests · jsdom smoke runner
-vercel.json        framework config + SPA fallback + security headers (no Docker — Vercel only)
+electron/main.cjs   desktop shell (starts the API in-process, opens the window)
+server/             app.js (routes) · index.js (dev entry) · db.js (SQLite layer) · auth.js · reset.js · billing.js
+src/                React SPA (store, api client, pages, components, design system, WebAudio sound kit)
+tests/              billing unit tests · API surface tests · integration tests · jsdom smoke runner
+public/             static assets (icons, logo)
 ```
 
 ### Operational notes & honest caveats
 
-- **Concurrency**: stock decrement is guarded atomically at the database level; a failed sale restores reservations automatically. Bill numbering uses an atomic per-workspace counter. Multi-document transactions (Atlas replica sets) are not required.
-- **Serverless cold starts**: first hit after idle may take ~1s while the Mongo pool warms; warm invocations reuse the cached connection.
-- **Single database, shared collections**: tenants are isolated by `businessId`, not by database. For strict isolation per customer, migrate to Atlas workloads-with-tenant-identifiers or separate clusters.
-- **Money & dates**: stored as `Number` (₹ up to 2^53 — fine) and `YYYY-MM-DD HH:MM:SS` strings (lexicographically comparable, matches GST invoicing needs).
-- **No billing/payment collection is wired** — the trial badge is informational. Add Stripe Checkout when you're ready to charge; the `plan` field is already on the business document.
-- Google Fonts load from the CDN in production; they degrade gracefully offline.
+- **Where is my data?** One file: `shopdesk.db` in the app's user-data folder. Deleting it deletes your shop's data; copying it backs it up. There is no cloud copy — by design.
+- **Concurrency**: stock decrement is guarded by a conditional `UPDATE … WHERE stock >= qty` inside a transaction; a failed sale rolls back automatically. Bill numbering uses an atomic per-workspace counter.
+- **Single machine**: this is a single-shop, single-computer app. Staff logins exist (owner/staff roles) but all users share the same local database.
+- **Money & dates**: stored as `REAL` (₹ up to 2^53 — fine) and `YYYY-MM-DD HH:MM:SS` strings (lexicographically comparable, matches GST invoicing needs).
+- **No billing/payment collection is wired** — the trial badge is informational and stays local.
+- Google Fonts load from the CDN when online; offline, the design system falls back to system fonts with no loss of functionality.
+- **Not code-signed**: the Windows installer may trigger SmartScreen ("unknown publisher"). Click **More info → Run anyway**. Signing requires a code-signing certificate, which is a purchase, not a code change.
 
 ---
 
 ## Roadmap
 
-- Stripe billing + plan enforcement hooks
 - Team management (invite staff, per-role permissions matrix)
 - Zoho Books / Tally export adapter
 - WhatsApp bill sharing
-- Offline-first PWA mode for billing counters
+- Automatic nightly backup to a second folder / USB drive
 
-shopdesk v3.1 — the whole shop on one desk, Vercel serverless + MongoDB end to end.
+shopdesk v4.0 — the whole shop on one desk, entirely on your computer.
