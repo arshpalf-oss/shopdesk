@@ -114,7 +114,24 @@ export async function initDb(file = process.env.SHOPDESK_DB || path.join(ROOT, '
   db = await SqlFacade.open(file);
   db.pragma('foreign_keys = ON');
   db.exec(SCHEMA);
+  migrate(db);
   return db;
+}
+
+// Idempotent column upgrades for databases created before BV / offers existed.
+function migrate(db) {
+  const ensureColumn = (table, column, ddl) => {
+    let cols = [];
+    try { cols = db.prepare(`PRAGMA table_info(${table})`).all(); } catch { return; }
+    if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+  };
+  ensureColumn('businesses', 'bv_enabled', 'INTEGER DEFAULT 0');
+  ensureColumn('products', 'bv', 'REAL DEFAULT 0');
+  ensureColumn('invoices', 'bv_total', 'REAL DEFAULT 0');
+  ensureColumn('invoices', 'offer_discount', 'REAL DEFAULT 0');
+  ensureColumn('invoice_items', 'bv', 'REAL DEFAULT 0');
+  ensureColumn('invoice_items', 'offer_id', "TEXT DEFAULT ''");
+  ensureColumn('invoice_items', 'is_free', 'INTEGER DEFAULT 0');
 }
 
 // ---------- ids & time ----------
@@ -142,7 +159,7 @@ export function rangeBounds(from, to) {
 
 // ---------- JSON serialization ----------
 // rows come back with seq / business_id; neither belongs on the wire.
-const BOOL_COLS = new Set(['favorite', 'is_interstate', 'tax_inclusive']);
+const BOOL_COLS = new Set(['favorite', 'is_interstate', 'tax_inclusive', 'bv_enabled', 'active', 'is_free']);
 export function ser(row) {
   if (!row) return null;
   const out = {};
@@ -177,6 +194,7 @@ CREATE TABLE IF NOT EXISTS businesses (
   default_tax REAL DEFAULT 18,
   footer_note TEXT DEFAULT 'Thank you for shopping with us! Visit again.',
   terms TEXT DEFAULT '',
+  bv_enabled INTEGER DEFAULT 0,
   plan TEXT DEFAULT 'trial' CHECK (plan IN ('trial','free','pro')),
   trial_ends_at TEXT DEFAULT '',
   created_at TEXT NOT NULL
@@ -224,6 +242,7 @@ CREATE TABLE IF NOT EXISTS products (
   price REAL DEFAULT 0,
   cost REAL DEFAULT 0,
   tax_rate REAL DEFAULT 0,
+  bv REAL DEFAULT 0,
   stock REAL DEFAULT 0,
   reorder_level REAL DEFAULT 0,
   favorite INTEGER DEFAULT 0,
@@ -282,6 +301,8 @@ CREATE TABLE IF NOT EXISTS invoices (
   tax_total REAL DEFAULT 0,
   grand_total REAL DEFAULT 0,
   paid REAL DEFAULT 0,
+  bv_total REAL DEFAULT 0,
+  offer_discount REAL DEFAULT 0,
   payment_method TEXT DEFAULT 'cash' CHECK (payment_method IN ('cash','upi','card','bank','credit')),
   status TEXT DEFAULT 'paid' CHECK (status IN ('paid','partial','unpaid')),
   notes TEXT DEFAULT '',
@@ -307,6 +328,9 @@ CREATE TABLE IF NOT EXISTS invoice_items (
   taxable REAL DEFAULT 0,
   tax_amount REAL DEFAULT 0,
   line_total REAL DEFAULT 0,
+  bv REAL DEFAULT 0,
+  offer_id TEXT DEFAULT '',
+  is_free INTEGER DEFAULT 0,
   date TEXT DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_invoice_items_invoice ON invoice_items(business_id, invoice_id);
@@ -384,6 +408,65 @@ CREATE TABLE IF NOT EXISTS stock_movements (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_movements_product ON stock_movements(business_id, product_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS offers (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT UNIQUE NOT NULL,
+  business_id TEXT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  cond_type TEXT NOT NULL DEFAULT 'items' CHECK (cond_type IN ('items','amount','product_items')),
+  cond_value REAL NOT NULL DEFAULT 1,
+  cond_product_id TEXT REFERENCES products(id) ON DELETE SET NULL,
+  reward_type TEXT NOT NULL DEFAULT 'free_items' CHECK (reward_type IN ('free_items','percent_off','fixed_off')),
+  reward_percent REAL DEFAULT 0,
+  reward_amount REAL DEFAULT 0,
+  reward_product_id TEXT REFERENCES products(id) ON DELETE SET NULL,
+  active INTEGER DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_offers_biz ON offers(business_id, active);
+
+CREATE TABLE IF NOT EXISTS offer_items (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT UNIQUE NOT NULL,
+  business_id TEXT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  offer_id TEXT NOT NULL REFERENCES offers(id) ON DELETE CASCADE,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  qty REAL NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_offer_items_offer ON offer_items(business_id, offer_id);
+
+CREATE TABLE IF NOT EXISTS bv_bills (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT UNIQUE NOT NULL,
+  business_id TEXT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  invoice_id TEXT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+  bv_bill_no TEXT NOT NULL,
+  date TEXT NOT NULL,
+  customer_id TEXT REFERENCES customers(id) ON DELETE SET NULL,
+  customer_name TEXT DEFAULT 'Walk-in Customer',
+  total_bv REAL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bv_bills_biz_no ON bv_bills(business_id, bv_bill_no);
+CREATE INDEX IF NOT EXISTS idx_bv_bills_biz_invoice ON bv_bills(business_id, invoice_id);
+CREATE INDEX IF NOT EXISTS idx_bv_bills_biz_customer ON bv_bills(business_id, customer_id);
+
+CREATE TABLE IF NOT EXISTS bv_bill_items (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT UNIQUE NOT NULL,
+  business_id TEXT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  bv_bill_id TEXT NOT NULL REFERENCES bv_bills(id) ON DELETE CASCADE,
+  product_id TEXT REFERENCES products(id) ON DELETE SET NULL,
+  name TEXT NOT NULL,
+  qty REAL NOT NULL,
+  bv_unit REAL DEFAULT 0,
+  line_bv REAL DEFAULT 0,
+  is_free INTEGER DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bv_bill_items_bill ON bv_bill_items(business_id, bv_bill_id);
 
 CREATE TABLE IF NOT EXISTS counters (
   business_id TEXT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,

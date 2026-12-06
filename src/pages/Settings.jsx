@@ -59,6 +59,7 @@ export default function Settings() {
           address: form.address, city: form.city, state: form.state, pincode: form.pincode, gstin: form.gstin,
           invoice_prefix: form.invoice_prefix, purchase_prefix: form.purchase_prefix, upi_id: form.upi_id,
           currency: form.currency, footer_note: form.footer_note, terms: form.terms,
+          bv_enabled: !!form.bv_enabled,
         },
       });
       await refreshBusiness();
@@ -355,6 +356,19 @@ export default function Settings() {
             <input id="s-footer" className="input" disabled={!isAdmin} value={form.footer_note} onChange={(e) => set('footer_note', e.target.value)} placeholder="Thank you for shopping with us!" /></div>
           <div className="field span-2"><label htmlFor="s-terms">Terms &amp; conditions (prints small)</label>
             <textarea id="s-terms" className="input" rows={2} disabled={!isAdmin} value={form.terms} onChange={(e) => set('terms', e.target.value)} /></div>
+
+          {/* BV — Business Value master switch */}
+          <div className="span-2" style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px', borderRadius: 'var(--radius-sm)', border: `1px solid ${form.bv_enabled ? 'rgba(167,139,250,.4)' : 'var(--line)'}`, background: form.bv_enabled ? 'rgba(167,139,250,.08)' : 'var(--panel)' }}>
+            <button type="button" role="switch" aria-checked={!!form.bv_enabled} aria-labelledby="s-bv-label" disabled={!isAdmin}
+              className={`toggle${form.bv_enabled ? ' on' : ''}`} style={form.bv_enabled ? { background: 'rgba(167,139,250,.3)', borderColor: 'rgba(167,139,250,.6)' } : undefined}
+              onClick={() => set('bv_enabled', !form.bv_enabled)}>
+              <span className="knob" style={form.bv_enabled ? { transform: 'translateX(20px)', background: 'var(--violet)' } : undefined} />
+            </button>
+            <div style={{ minWidth: 0 }}>
+              <label id="s-bv-label" style={{ cursor: 'pointer' }}><b>BV — Business Value</b> <span style={{ color: 'var(--muted-2)', fontWeight: 400 }}>· for direct-selling &amp; MLM shops</span></label>
+              <div style={{ fontSize: 10.5, color: 'var(--muted)', marginTop: 2, lineHeight: 1.55 }}>Products carry an optional BV. Every sale with BV items prints <b>two bills</b> — the ₹ tax invoice and a BV statement. BV accrues to the customer’s ledger. <b>Items earned free or discounted via store offers always show BV 0.</b> Enabling adds the BV field to products.</div>
+            </div>
+          </div>
         </div>
       </div>
 

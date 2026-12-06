@@ -10,10 +10,10 @@ import { useToast, Modal, EmptyState, StockPill, TableSkeleton } from '../compon
 import { formatDate } from '../api.js';
 
 const TAX_RATES = [0, 5, 12, 18, 28];
-const blankProduct = { sku: '', barcode: '', name: '', category_id: '', unit: 'pcs', price: '', cost: '', tax_rate: 5, stock: '', reorder_level: 10, favorite: false };
+const blankProduct = { sku: '', barcode: '', name: '', category_id: '', unit: 'pcs', price: '', cost: '', tax_rate: 5, stock: '', reorder_level: 10, favorite: false, bv: '' };
 
 export default function Products() {
-  const { money, user } = useApp();
+  const { money, user, business } = useApp();
   const toast = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -65,7 +65,7 @@ export default function Products() {
   }, [searchParams]);
 
   const openNew = () => { setForm({ ...blankProduct, sku: `SD-${String(Math.floor(Math.random() * 900) + 61).padStart(3, '0')}` }); setEditing('new'); };
-  const openEdit = (p) => { setForm({ ...p, category_id: p.category_id ?? '', favorite: !!p.favorite }); setEditing(p); };
+  const openEdit = (p) => { setForm({ ...p, bv: p.bv ?? '', category_id: p.category_id ?? '', favorite: !!p.favorite }); setEditing(p); };
 
   const saveProduct = async (e) => {
     e.preventDefault();
@@ -78,6 +78,7 @@ export default function Products() {
       stock: Number(form.stock) || 0,
       reorder_level: Number(form.reorder_level) || 0,
       tax_rate: Number(form.tax_rate),
+      bv: form.bv === '' || form.bv == null ? 0 : Number(form.bv) || 0,
       barcode: String(form.barcode || '').trim(),
     };
     try {
@@ -229,7 +230,7 @@ export default function Products() {
                       </div>
                     </td>
                     <td><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--muted)' }}><span className="legend-dot" style={{ background: p.category_color || 'var(--muted-2)' }} />{p.category_name || '—'}</span></td>
-                    <td className="num mono">{money(p.price)}<div className="cell-sub">cost {money(p.cost)}</div></td>
+                    <td className="num mono">{money(p.price)}<div className="cell-sub">cost {money(p.cost)}</div>{business?.bv_enabled && p.bv > 0 && <div className="cell-sub" style={{ color: 'var(--violet)' }}>BV {p.bv}</div>}</td>
                     <td className="num mono" style={{ color: marginOf(p) >= 20 ? 'var(--teal)' : 'var(--muted)' }}>{marginOf(p)}%</td>
                     <td><StockPill stock={p.stock} reorder={p.reorder_level} unit={p.unit} /></td>
                     <td className="mono" style={{ color: 'var(--muted)' }}>{p.tax_rate}%</td>
@@ -281,6 +282,11 @@ export default function Products() {
             <input id="p-price" type="number" min="0" step="0.01" className="input mono" required value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} /></div>
           <div className="field"><label htmlFor="p-cost">Purchase cost (₹)</label>
             <input id="p-cost" type="number" min="0" step="0.01" className="input mono" value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} /></div>
+          {business?.bv_enabled && (
+            <div className="field"><label htmlFor="p-bv">BV — Business Value <span style={{ color: 'var(--muted-2)', fontWeight: 400 }}>(optional)</span></label>
+              <input id="p-bv" type="number" min="0" step="any" className="input mono" value={form.bv} onChange={(e) => setForm({ ...form, bv: e.target.value })} placeholder="0 = not a BV item" />
+              <span style={{ display: 'block', fontSize: 10, color: 'var(--muted-2)', marginTop: 5 }}>2 bills print per sale: ₹ and BV. Offer items always earn 0 BV.</span></div>
+          )}
           <div className="field"><label>GST rate</label>
             <div className="seg">{TAX_RATES.map((r) => <button type="button" key={r} className={`seg-item${Number(form.tax_rate) === r ? ' active' : ''}`} onClick={() => setForm({ ...form, tax_rate: r })}>{r}%</button>)}</div></div>
           <div className="field"><label htmlFor="p-stock">Opening stock</label>

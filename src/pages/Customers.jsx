@@ -204,6 +204,8 @@ export default function Customers() {
                   <div className="stat-tile"><b>{detail.stats.bill_count}</b><span>Bills billed</span></div>
                   <div className="stat-tile"><b style={{ color: detail.stats.outstanding > 0 ? 'var(--amber)' : undefined }}>{money(detail.stats.outstanding, 0)}</b><span>Udhaar due</span></div>
                   <div className="stat-tile"><b>{detail.stats.last_visit ? timeAgo(detail.stats.last_visit) : '—'}</b><span>Last visited</span></div>
+                  {business?.bv_enabled && <div className="stat-tile"><b style={{ color: 'var(--violet)' }}>{Math.round(detail.stats.bv_earned || 0)}</b><span>BV earned</span></div>}
+                  {business?.bv_enabled && <div className="stat-tile"><b>{detail.stats.bv_bill_count || 0}</b><span>BV bills</span></div>}
                 </div>
               )}
 
@@ -225,7 +227,7 @@ export default function Customers() {
                   <HandCoins size={15} color={inv.status === 'paid' ? 'var(--teal)' : 'var(--amber)'} style={{ flex: 'none' }} />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div className="mono" style={{ fontSize: 11.5, color: 'var(--lime)' }}>{inv.invoice_no}</div>
-                    <div className="low-stock-meta">{timeAgo(inv.date)}</div>
+                    <div className="low-stock-meta">{timeAgo(inv.date)}{business?.bv_enabled && inv.bv_total > 0 && <span style={{ color: 'var(--violet)' }}> · {Math.round(inv.bv_total)} BV</span>}</div>
                   </div>
                   <div style={{ textAlign: 'right' }}>
                     <div className="mono" style={{ fontSize: 12 }}>{money(inv.grand_total, 0)}</div>
