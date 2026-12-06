@@ -4,6 +4,7 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { Printer, ArrowLeft, ShieldCheck, Gift, FileText } from 'lucide-react';
 import { api, amountInWords, PAY_METHOD_LABEL } from '../api.js';
 import { useApp } from '../store.jsx';
+import { playSound } from '../sound.js';
 
 export default function PrintInvoice() {
   const { id } = useParams();
@@ -16,7 +17,7 @@ export default function PrintInvoice() {
   const [qr, setQr] = useState(null);
 
   useEffect(() => {
-    api(`/invoices/${id}`).then(setInvoice).catch((e) => setError(e.message));
+    api(`/invoices/${id}`).then((inv) => { setInvoice(inv); playSound('open', 0.5); }).catch((e) => setError(e.message));
   }, [id]);
 
   useEffect(() => {
@@ -51,7 +52,7 @@ export default function PrintInvoice() {
           <button className="btn btn-ghost" style={{ background: '#fff', color: '#111', border: '1px solid #ccc' }} onClick={() => navigate('/invoices')}>
             <ArrowLeft size={16} /> Back to bills
           </button>
-          <button className="btn btn-primary" onClick={() => window.print()}>
+          <button className="btn btn-primary" onClick={() => { playSound('print', 0.5); window.print(); }}>
             <Printer size={16} /> Print / Save PDF
           </button>
         </div>
@@ -161,7 +162,7 @@ export default function PrintInvoice() {
             <Gift size={16} /> BV bill ({invoice.bv_bill.total_bv} BV)
           </button>
         )}
-        <button className="btn btn-primary" onClick={() => window.print()}>
+        <button className="btn btn-primary" onClick={() => { playSound('print', 0.5); window.print(); }}>
           <Printer size={16} /> Print / Save PDF
         </button>
       </div>

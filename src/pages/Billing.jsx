@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import confetti from 'canvas-confetti';
 import {
   Search, Zap, Trash2, Minus, Plus, ScanLine, ShoppingBag, Banknote, Smartphone, CreditCard,
-  Landmark, BookOpen, User, ReceiptText, Printer, X, UserPlus, TriangleAlert, BadgePercent, Gift,
+  Landmark, BookOpen, User, ReceiptText, Printer, X, UserPlus, TriangleAlert, BadgePercent, Gift, ShieldCheck,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { useApp } from '../store.jsx';
@@ -44,11 +44,14 @@ export default function Billing() {
   const [success, setSuccess] = useState(null);
   const [offers, setOffers] = useState([]);
   const [dismissedOffers, setDismissedOffers] = useState([]);
+  const [upiPaid, setUpiPaid] = useState(false);
+  const [qr, setQr] = useState(null);
   const [showAddCustomer, setShowAddCustomer] = useState(false);
   const [newCustomer, setNewCustomer] = useState({ name: '', phone: '', gstin: '' });
   const [savingCustomer, setSavingCustomer] = useState(false);
 
   const searchRef = useRef(null);
+  const offerCountRef = useRef(0);
   const currency = business?.currency || 'INR';
 
   const loadProducts = useCallback(async () => {
@@ -75,6 +78,8 @@ export default function Billing() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => { localStorage.setItem(CART_KEY, JSON.stringify(cart)); }, [cart]);
+
+  const upiId = business?.upi_id || '';
 
   useEffect(() => {
     const onKey = (e) => {
@@ -162,6 +167,31 @@ export default function Billing() {
     return { gross, taxable, tax, cgst, sgst, igst, grand, itemDiscount: round2(gross - taxable), offerDiscount };
   }, [billLines, billDiscount, isInterstate, offerEval]);
 
+  // any change to the amount or the tender type voids a payment confirmation —
+  // the QR on screen must always match exactly what the customer pays
+  useEffect(() => { setUpiPaid(false); }, [totals.grand, paymentMethod, cart.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // dynamic UPI QR — encodes the exact grand total, refreshes with every basket change
+  useEffect(() => {
+    if (paymentMethod !== 'upi' || cart.length === 0 || !upiId || totals.grand <= 0) { setQr(null); return undefined; }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      api(`/pay-qr?amount=${totals.grand.toFixed(2)}&note=${encodeURIComponent(`Sale — ${business?.name || 'shopdesk'}`.slice(0, 60))}`)
+        .then((d) => { if (!cancelled) setQr(d.qr); })
+        .catch(() => { if (!cancelled) setQr(null); });
+    }, 200);
+    return () => { cancelled = true; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paymentMethod, totals.grand, upiId, cart.length]);
+
+  // chime when an offer newly fires on the basket
+  useEffect(() => {
+    const n = offerEval.length;
+    if (n > offerCountRef.current) play('offer');
+    offerCountRef.current = n;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offerEval.length]);
+
   const tenderedNum = Number(tendered) || 0;
   const change = paymentMethod === 'cash' ? Math.max(0, round2(tenderedNum - totals.grand)) : 0;
   const shortBy = paymentMethod === 'cash' && tendered !== '' ? Math.max(0, round2(totals.grand - tenderedNum)) : 0;
@@ -188,7 +218,7 @@ export default function Billing() {
     }).filter((l) => l.qty > 0));
   };
   const removeLine = (lineId) => { play('remove'); setCart((prev) => prev.filter((l) => l.line_id !== lineId)); };
-  const clearCart = () => { setCart([]); setDismissedOffers([]); setBillDiscount(0); setTendered(''); setNotes(''); setCustomerId(''); };
+  const clearCart = () => { setCart([]); setDismissedOffers([]); setBillDiscount(0); setTendered(''); setNotes(''); setCustomerId(''); setUpiPaid(false); setQr(null); };
 
   const onSearchKeyDown = (e) => {
     if (e.key !== 'Enter') return;
@@ -204,6 +234,7 @@ export default function Billing() {
   const completeSale = async () => {
     if (completing || cart.length === 0) return;
     if (paymentMethod === 'cash' && tendered !== '' && shortBy > 0) { toast.error('Cash is short', `Tendered is ₹${shortBy.toFixed(2)} less than the bill.`); return; }
+    if (paymentMethod === 'upi' && !upiPaid) { play('error'); toast.error('Waiting for payment', 'The customer must scan the QR and pay — tap “Customer scanned & paid” first.'); return; }
     setCompleting(true);
     try {
       const payload = {
@@ -355,7 +386,7 @@ export default function Billing() {
           <div className="cart-lines scroll-thin">
             {billLines.length === 0 ? (
               <div className="empty-state" style={{ padding: '34px 10px' }}>
-                <div className="empty-orb" style={{ width: 64, height: 64 }}><ShoppingBag size={26} strokeWidth={1.6} /></div>
+                <div className="empty-orb floaty" style={{ width: 64, height: 64 }}><ShoppingBag size={26} strokeWidth={1.6} /></div>
                 <h3 style={{ fontSize: 14 }}>Cart is empty</h3>
                 <p style={{ fontSize: 11 }}>Tap products on the left or scan a barcode. The bill writes itself.</p>
               </div>
@@ -430,13 +461,55 @@ export default function Billing() {
             {PAY_METHODS.map(({ id, label }) => {
               const Icon = PAY_ICONS[id];
               return (
-                <button key={id} className={`pay-method${paymentMethod === id ? ' active' : ''}`} onClick={() => setPaymentMethod(id)} role="radio" aria-checked={paymentMethod === id}>
+                <button key={id} className={`pay-method${paymentMethod === id ? ' active' : ''}`} onClick={() => { setPaymentMethod(id); play(id === 'upi' ? 'scan' : 'switch'); }} role="radio" aria-checked={paymentMethod === id}>
                   <Icon size={19} strokeWidth={1.9} />
                   {label}
                 </button>
               );
             })}
           </div>
+
+          {/* scan & pay — dynamic UPI QR, bill generates only after payment confirmation */}
+          {paymentMethod === 'upi' && (
+            upiPaid ? (
+              <div className="scan-confirmed" role="status" aria-live="polite">
+                <span className="scan-confirmed-check"><ShieldCheck size={18} /></span>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--teal)' }}>Payment confirmed · ₹{totals.grand.toFixed(2)}</div>
+                  <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>Customer paid <b style={{ fontFamily: 'var(--font-mono)' }}>{upiId}</b> — the bill is ready to print.</div>
+                  <button type="button" className="scan-undo" onClick={() => { setUpiPaid(false); play('undo'); }}>Payment not received? Undo</button>
+                </div>
+              </div>
+            ) : (
+              <div className="scan-pay" role="region" aria-label="Scan to pay with any UPI app">
+                {!upiId ? (
+                  <div className="scan-setup">
+                    <TriangleAlert size={16} style={{ flex: 'none', marginTop: 1 }} />
+                    <span>No UPI ID on your profile — the customer has nothing to scan.{' '}
+                      <button type="button" className="scan-undo" style={{ fontWeight: 700 }} onClick={() => navigate('/settings')}>Open Settings → Payment QR</button>{' '}
+                      and add it (e.g. <b className="mono">shop@ybl</b>).</span>
+                  </div>
+                ) : (
+                  <div className="scan-pay-inner">
+                    <div className="scan-qr-tile">
+                      {qr ? <img src={qr} alt={`UPI QR — pay ₹${totals.grand.toFixed(2)} to ${upiId}`} /> : <span className="spinner" />}
+                      <span className="scan-qr-ring" aria-hidden="true" />
+                    </div>
+                    <div className="scan-side">
+                      <div className="scan-amount">₹<b>{totals.grand.toFixed(2)}</b></div>
+                      <div className="scan-upi">{upiId}</div>
+                      <div className="scan-hint"><Smartphone size={10} /> Scan with any UPI app — GPay, PhonePe, Paytm, BHIM</div>
+                      <div className="scan-waiting" aria-hidden="true"><i /><i /><i /> waiting for payment</div>
+                    </div>
+                  </div>
+                )}
+                <button type="button" className="btn btn-primary scan-confirm" disabled={cart.length === 0 || totals.grand <= 0}
+                  onClick={() => { setUpiPaid(true); play('paid'); }}>
+                  <ShieldCheck size={17} strokeWidth={2.2} /> Customer scanned &amp; paid · ₹{totals.grand.toFixed(2)}
+                </button>
+              </div>
+            )
+          )}
 
           {/* cash tender widget */}
           {paymentMethod === 'cash' && (
@@ -465,9 +538,17 @@ export default function Billing() {
 
           <input className="input" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Note for this bill (optional)…" style={{ marginBottom: 10, fontSize: 12 }} />
 
-          <button className="btn btn-primary btn-lg" disabled={cart.length === 0 || completing || (paymentMethod === 'cash' && tendered !== '' && shortBy > 0)}
-            onClick={completeSale} style={{ width: '100%', justifyContent: 'center', fontSize: 15 }}>
-            {completing ? <span className="spinner" /> : <><Zap size={18} strokeWidth={2.5} /> Complete Sale · {fmt(totals.grand)}</>}
+          <button className="btn btn-primary btn-lg complete-sale"
+            disabled={cart.length === 0 || completing || (paymentMethod === 'cash' && tendered !== '' && shortBy > 0) || (paymentMethod === 'upi' && !upiPaid)}
+            onClick={completeSale}
+            style={{ width: '100%', justifyContent: 'center', fontSize: 15.5, minHeight: 58, letterSpacing: '.01em' }}>
+            {completing
+              ? <span className="spinner" />
+              : cart.length === 0
+                ? <><ShoppingBag size={18} strokeWidth={2} /> Cart is empty — scan or tap products</>
+                : paymentMethod === 'upi' && !upiPaid
+                  ? <><ScanLine size={18} strokeWidth={2.2} /> Waiting for customer payment…</>
+                  : <><Zap size={18} strokeWidth={2.5} /> Complete Sale · {fmt(totals.grand)}</>}
           </button>
         </div>
       </div>
@@ -491,11 +572,11 @@ export default function Billing() {
             <div style={{ fontSize: 10.5, color: 'var(--muted)', fontFamily: 'var(--font-mono)' }}>status: {success.status.toUpperCase()}{success.status !== 'paid' ? ` · balance ₹${(success.grand_total - success.paid).toFixed(2)}` : ''}</div>
             <div style={{ display: 'flex', gap: 10, marginTop: 18, flexWrap: 'wrap' }}>
               {success.bv_bill && (
-                <button className="btn btn-ghost" style={{ flex: 1, justifyContent: 'center', color: 'var(--violet)', borderColor: 'rgba(167,139,250,.45)' }} onClick={() => navigate(`/invoice/${success.id}/print?bv=1`)}>
+                <button className="btn btn-ghost" style={{ flex: 1, justifyContent: 'center', color: 'var(--violet)', borderColor: 'rgba(167,139,250,.45)' }} onClick={() => { play('print'); navigate(`/invoice/${success.id}/print?bv=1`); }}>
                   <Gift size={16} /> Print BV bill
                 </button>
               )}
-              <button className="btn btn-ghost" style={{ flex: 1, justifyContent: 'center' }} onClick={() => navigate(`/invoice/${success.id}/print`)}>
+              <button className="btn btn-ghost" style={{ flex: 1, justifyContent: 'center' }} onClick={() => { play('print'); navigate(`/invoice/${success.id}/print`); }}>
                 <Printer size={16} /> Print bill
               </button>
               <button className="btn btn-primary" style={{ flex: 1, justifyContent: 'center' }} onClick={() => { setSuccess(null); searchRef.current?.focus(); }}>
