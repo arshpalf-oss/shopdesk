@@ -67,11 +67,21 @@ const sounds = {
   info: (ac, v) => tone(ac, v, { freq: 740, type: 'triangle', dur: 0.1, peak: 0.25 }),
   undo: (ac, v) => tone(ac, v, { freq: 500, endFreq: 760, type: 'triangle', dur: 0.1, peak: 0.25 }),
   alarm: (ac, v) => { tone(ac, v, { freq: 988, type: 'square', dur: 0.1, peak: 0.17 }); tone(ac, v, { freq: 988, type: 'square', at: 0.16, dur: 0.1, peak: 0.17 }); },
+  scan: (ac, v) => { tone(ac, v, { freq: 1180, endFreq: 1560, type: 'sine', dur: 0.16, peak: 0.3 }); tone(ac, v, { freq: 1560, endFreq: 1180, type: 'sine', at: 0.18, dur: 0.16, peak: 0.3 }); },
+  paid: (ac, v) => {
+    tone(ac, v, { freq: 987.77, type: 'triangle', dur: 0.12, peak: 0.36 });
+    tone(ac, v, { freq: 1318.51, type: 'triangle', at: 0.08, dur: 0.14, peak: 0.36 });
+    tone(ac, v, { freq: 1567.98, type: 'sine', at: 0.16, dur: 0.3, peak: 0.4 });
+    noise(ac, v, { at: 0.14, dur: 0.1, peak: 0.08, band: 6400 });
+  },
+  switch: (ac, v) => tone(ac, v, { freq: 520, endFreq: 700, type: 'triangle', dur: 0.07, peak: 0.24 }),
+  offer: (ac, v) => { tone(ac, v, { freq: 2093, type: 'sine', dur: 0.1, peak: 0.3 }); tone(ac, v, { freq: 2637, type: 'sine', at: 0.07, dur: 0.18, peak: 0.3 }); },
+  print: (ac, v) => { noise(ac, v, { dur: 0.05, peak: 0.2, band: 2600 }); noise(ac, v, { at: 0.08, dur: 0.05, peak: 0.18, band: 2100 }); noise(ac, v, { at: 0.16, dur: 0.06, peak: 0.16, band: 3200 }); },
 };
 
 export const SOUND_NAMES = Object.keys(sounds);
 
-/** Play a named sound. Names: tab|open|close|add|remove|success|pay|error|info|undo|alarm */
+/** Play a named sound. Names: tab|open|close|add|remove|success|pay|error|info|undo|alarm|scan|paid|switch|offer|print */
 export function playSound(name, volume = 0.5) {
   const v = Number(volume);
   if (!Number.isFinite(v) || v <= 0) return;

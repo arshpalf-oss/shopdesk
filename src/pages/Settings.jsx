@@ -346,8 +346,9 @@ export default function Settings() {
             <input id="s-invprefix" className="input mono" disabled={!isAdmin} maxLength={8} value={form.invoice_prefix} onChange={(e) => set('invoice_prefix', e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} /></div>
           <div className="field"><label htmlFor="s-purprefix">Purchase prefix</label>
             <input id="s-purprefix" className="input mono" disabled={!isAdmin} maxLength={8} value={form.purchase_prefix} onChange={(e) => set('purchase_prefix', e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} /></div>
-          <div className="field"><label htmlFor="s-upi">UPI ID (QR on bills)</label>
-            <input id="s-upi" className="input mono" disabled={!isAdmin} value={form.upi_id} onChange={(e) => set('upi_id', e.target.value)} placeholder="yourshop@ybl" /></div>
+          <div className="field"><label htmlFor="s-upi">UPI ID — scan &amp; pay at the counter</label>
+            <input id="s-upi" className="input mono" disabled={!isAdmin} value={form.upi_id} onChange={(e) => set('upi_id', e.target.value)} placeholder="yourshop@ybl" />
+            <span style={{ display: 'block', fontSize: 10.5, color: 'var(--muted-2)', marginTop: 5 }}>Powers the live QR on the billing screen — the customer scans it and pays the exact bill amount. The bill is generated only after you confirm payment.</span></div>
           <div className="field"><label htmlFor="s-currency">Currency</label>
             <select id="s-currency" className="input" disabled={!isAdmin} value={form.currency} onChange={(e) => set('currency', e.target.value)}>
               {Object.entries(CURRENCIES).map(([code, c]) => <option key={code} value={code}>{c.label}</option>)}
