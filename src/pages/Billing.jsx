@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import confetti from 'canvas-confetti';
 import {
   Search, Zap, Trash2, Minus, Plus, ScanLine, ShoppingBag, Banknote, Smartphone, CreditCard,
-  Landmark, BookOpen, User, ReceiptText, Printer, CheckCircle2, X, UserPlus, TriangleAlert, BadgePercent,
+  Landmark, BookOpen, User, ReceiptText, Printer, X, UserPlus, TriangleAlert, BadgePercent,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { useApp } from '../store.jsx';
@@ -392,8 +392,12 @@ export default function Billing() {
         {success && (
           <div style={{ textAlign: 'center', padding: '6px 6px 2px' }}>
             <motion.div initial={{ scale: 0.4, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: 'spring', stiffness: 320, damping: 17 }}
-              style={{ width: 74, height: 74, borderRadius: '50%', background: 'rgba(183,240,79,.14)', border: '1px solid rgba(183,240,79,.4)', display: 'grid', placeItems: 'center', margin: '0 auto 14px' }}>
-              <CheckCircle2 size={38} color="var(--lime)" strokeWidth={1.8} />
+              style={{ position: 'relative', width: 74, height: 74, borderRadius: '50%', background: 'rgba(183,240,79,.14)', border: '1px solid rgba(183,240,79,.4)', display: 'grid', placeItems: 'center', margin: '0 auto 14px' }}>
+              <span className="success-ring" />
+              <svg width="42" height="42" viewBox="0 0 52 52" fill="none" aria-hidden="true">
+                <circle className="check-draw-circle" cx="26" cy="26" r="23" stroke="var(--lime)" strokeWidth="2.4" opacity="0.4" />
+                <path className="check-draw" d="M15.5 27.5l7.5 7.5L37 20" stroke="var(--lime)" strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
             </motion.div>
             <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, letterSpacing: '.22em', color: 'var(--muted)' }}>BILL SAVED</div>
             <div style={{ fontFamily: 'var(--font-display)', fontSize: 30, fontWeight: 700, margin: '4px 0 2px' }}>{success.invoice_no}</div>

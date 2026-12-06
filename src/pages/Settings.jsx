@@ -32,6 +32,14 @@ export default function Settings() {
   const [restoring, setRestoring] = useState(false);
   const [confirmAction, setConfirmAction] = useState(null); // 'clear'
   const [resetting, setResetting] = useState(false);
+  const [lastBackupAt, setLastBackupAt] = useState(() => {
+    try { return Number(localStorage.getItem('shopdesk-last-backup-at') || 0); } catch { return 0; }
+  });
+  const recordBackup = () => {
+    try { localStorage.setItem('shopdesk-last-backup-at', String(Date.now())); } catch { /* private mode */ }
+    setLastBackupAt(Date.now());
+    play('success');
+  };
 
   useEffect(() => {
     if (business && !dirty) setForm({ ...business });
@@ -203,7 +211,7 @@ export default function Settings() {
           <div className="field">
             <label id="ap-density-label">Density</label>
             <div className="seg" role="group" aria-labelledby="ap-density-label">
-              {[['comfortable', 'Comfortable'], ['compact', 'Compact']].map(([value, label]) => (
+              {[['roomy', 'Roomy'], ['comfortable', 'Comfortable'], ['compact', 'Compact']].map(([value, label]) => (
                 <button key={value} type="button" className={`seg-item${appearance.density === value ? ' active' : ''}`}
                   aria-pressed={appearance.density === value}
                   onClick={() => { setAppearance({ density: value }); play('tab'); }}>{label}</button>
@@ -220,6 +228,61 @@ export default function Settings() {
                   aria-pressed={appearance.motion === value}
                   onClick={() => { setAppearance({ motion: value }); play('tab'); }}>{label}</button>
               ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="form-grid" style={{ alignItems: 'start', marginTop: 4 }}>
+          {/* text size */}
+          <div className="field">
+            <label id="ap-textscale-label">Text size</label>
+            <div className="seg" role="group" aria-labelledby="ap-textscale-label">
+              {[['sm', 'Small · A'], ['md', 'Standard'], ['lg', 'Large · A+']].map(([value, label]) => (
+                <button key={value} type="button" className={`seg-item${appearance.textScale === value ? ' active' : ''}`}
+                  aria-pressed={appearance.textScale === value}
+                  onClick={() => { setAppearance({ textScale: value }); play('tab'); }}>{label}</button>
+              ))}
+            </div>
+            <span style={{ display: 'block', fontSize: 10, color: 'var(--muted-2)', marginTop: 6 }}>Bigger text is kinder to older eyes at a busy counter.</span>
+          </div>
+
+          {/* corner radius */}
+          <div className="field">
+            <label id="ap-radius-label">Corners</label>
+            <div className="seg" role="group" aria-labelledby="ap-radius-label">
+              {[['sharp', 'Sharp'], ['soft', 'Soft'], ['round', 'Round']].map(([value, label]) => (
+                <button key={value} type="button" className={`seg-item${appearance.radius === value ? ' active' : ''}`}
+                  aria-pressed={appearance.radius === value}
+                  onClick={() => { setAppearance({ radius: value }); play('tab'); }}>{label}</button>
+              ))}
+            </div>
+            <span style={{ display: 'block', fontSize: 10, color: 'var(--muted-2)', marginTop: 6 }}>Sharp feels like a ledger, round feels like a toy. Your pick.</span>
+          </div>
+        </div>
+
+        {/* comfort switches */}
+        <div className="form-grid" style={{ alignItems: 'start', marginTop: 4 }}>
+          <div className="field">
+            <label id="ap-glow-label">Ambient glow &amp; aurora</label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <button type="button" role="switch" aria-checked={appearance.glow} aria-labelledby="ap-glow-label"
+                className={`toggle${appearance.glow ? ' on' : ''}`}
+                onClick={() => { setAppearance({ glow: !appearance.glow }); play('tab'); }}>
+                <span className="knob" />
+              </button>
+              <span style={{ fontSize: 11, color: 'var(--muted)' }}>{appearance.glow ? 'Glowing' : 'Off — saves battery, fewer distractions'}</span>
+            </div>
+          </div>
+
+          <div className="field">
+            <label id="ap-contrast-label">High contrast</label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <button type="button" role="switch" aria-checked={appearance.contrast === 'high'} aria-labelledby="ap-contrast-label"
+                className={`toggle${appearance.contrast === 'high' ? ' on' : ''}`}
+                onClick={() => { setAppearance({ contrast: appearance.contrast === 'high' ? 'normal' : 'high' }); play('tab'); }}>
+                <span className="knob" />
+              </button>
+              <span style={{ fontSize: 11, color: 'var(--muted)' }}>{appearance.contrast === 'high' ? 'Bolder text & borders' : 'Standard contrast'}</span>
             </div>
           </div>
         </div>
@@ -329,10 +392,15 @@ export default function Settings() {
             One click exports <b>everything</b> — products, bills, customers, stock movements — as a single JSON file. Keep it in Drive or a pen-drive; restore it on any machine.
           </p>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
-            <button className="btn btn-primary" disabled={!isAdmin} onClick={() => { window.location.href = '/api/backup'; }}><Download size={15} /> Download backup</button>
+            <button className="btn btn-primary" disabled={!isAdmin} onClick={() => { recordBackup(); window.location.href = '/api/backup'; }}><Download size={15} /> Download backup</button>
             <button className="btn btn-ghost" disabled={!isAdmin} onClick={() => fileRef.current?.click()}><Upload size={15} /> Restore from file</button>
             <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={pickRestoreFile} />
           </div>
+          <p style={{ margin: '0 0 12px', fontSize: 10.5, fontFamily: 'var(--font-mono)', color: lastBackupAt ? (Date.now() - lastBackupAt > 7 * 86400000 ? 'var(--amber)' : 'var(--teal)') : 'var(--muted-2)' }}>
+            {lastBackupAt
+              ? `Last backup: ${new Date(lastBackupAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })} · ${Math.max(0, Math.floor((Date.now() - lastBackupAt) / 86400000))} day(s) ago`
+              : 'No backup recorded yet on this device — tap Download backup.'}
+          </p>
           <div className="divider" />
           <div className="card-title" style={{ fontSize: 12, marginTop: 4 }}><span style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--rose)' }}><TriangleAlert size={14} /> Danger zone</span></div>
           <p style={{ color: 'var(--muted)', fontSize: 11.5, marginTop: 0 }}>Wipe every bill, product, customer, purchase and expense in <b>this workspace</b> — a clean slate for a new season. Your sign-in and business profile are kept.</p>

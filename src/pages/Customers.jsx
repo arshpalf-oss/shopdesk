@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search, Plus, Users, Phone, Mail, MapPin, X, Pencil, Trash2, Zap, Building2, ReceiptText, HandCoins,
+  MessageCircle,
 } from 'lucide-react';
 import { api, timeAgo } from '../api.js';
 import { useApp } from '../store.jsx';
@@ -11,8 +12,17 @@ import { useToast, Modal, EmptyState, InvoiceStatusPill, TableSkeleton } from '.
 
 const blank = { name: '', phone: '', email: '', gstin: '', address: '', city: '', notes: '' };
 
+// build a wa.me deep link with a polite, prefilled udhaar reminder
+const udhaarLink = (phone, amount, businessName, customerName) => {
+  const digits = String(phone || '').replace(/\D/g, '');
+  const intl = digits.length === 10 ? `91${digits}` : digits.startsWith('0') ? `91${digits.replace(/^0+/, '')}` : digits;
+  const first = String(customerName || '').split(' ')[0];
+  const msg = `Namaste${first ? ` ${first}` : ''}! A gentle reminder from ${businessName || 'our shop'}: your pending udhaar of ₹${Number(amount).toFixed(0)} is still due. Please clear it at your next visit — dhanyavaad!`;
+  return `https://wa.me/${intl}?text=${encodeURIComponent(msg)}`;
+};
+
 export default function Customers() {
-  const { money, user } = useApp();
+  const { money, user, business } = useApp();
   const toast = useToast();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -197,9 +207,16 @@ export default function Customers() {
                 </div>
               )}
 
-              <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center', marginBottom: 18 }} onClick={() => navigate(`/billing?customer=${detail.id}`)}>
+              <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center', marginBottom: detail.stats?.outstanding > 0 && detail.phone ? 10 : 18 }} onClick={() => navigate(`/billing?customer=${detail.id}`)}>
                 <Zap size={16} /> Bill {detail.name.split(' ')[0]} now
               </button>
+              {detail.stats?.outstanding > 0 && detail.phone && (
+                <a className="btn btn-ghost" style={{ width: '100%', justifyContent: 'center', marginBottom: 18, color: 'var(--teal)', borderColor: 'rgba(45,212,167,.4)' }}
+                  href={udhaarLink(detail.phone, detail.stats.outstanding, business?.name, detail.name)}
+                  target="_blank" rel="noreferrer">
+                  <MessageCircle size={16} /> Remind {money(detail.stats.outstanding, 0)} on WhatsApp
+                </a>
+              )}
 
               <div className="card-title" style={{ marginBottom: 8 }}><span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><ReceiptText size={15} /> Recent bills</span>{detail.stats?.outstanding > 0 && <span className="pill partial">{money(detail.stats.outstanding)} due</span>}</div>
               {(!detail.recentInvoices || detail.recentInvoices.length === 0) && !detailLoading && <p style={{ color: 'var(--muted)', fontSize: 12 }}>No bills yet — their first purchase starts the story.</p>}

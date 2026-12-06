@@ -5,10 +5,13 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   LayoutDashboard, Zap, ReceiptText, Package, Truck, Users, Factory, Wallet, BarChart3,
   Settings as SettingsIcon, Search, PanelLeftClose, PanelLeftOpen, LogOut, Menu, X,
+  Volume2, VolumeX, ClipboardCheck, Keyboard, Download,
 } from 'lucide-react';
 import { useApp } from '../store.jsx';
 import { api } from '../api.js';
 import CommandPalette, { useCommandPalette } from './CommandPalette.jsx';
+import ShiftClose from './ShiftClose.jsx';
+import ShortcutHelp from './ShortcutHelp.jsx';
 
 const NAV = [
   { section: 'Sell', items: [
@@ -33,6 +36,9 @@ const NAV = [
   ]},
 ];
 
+// Alt+digit jump order — mirrors the sidebar top-to-bottom
+const ALT_JUMP = ['/', '/billing', '/invoices', '/products', '/purchases', '/customers', '/suppliers', '/expenses', '/reports', '/settings'];
+
 function LiveClock() {
   const [now, setNow] = useState(new Date());
   useEffect(() => {
@@ -48,12 +54,22 @@ function LiveClock() {
 }
 
 export default function Layout() {
-  const { user, business, logout, play } = useApp();
+  const { user, business, logout, play, appearance, setAppearance } = useApp();
   const navigate = useNavigate();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('shopdesk-collapsed') === '1');
   const [mobileOpen, setMobileOpen] = useState(false);
   const [lowStock, setLowStock] = useState(0);
+  const [shiftOpen, setShiftOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [showBackupNudge, setShowBackupNudge] = useState(() => {
+    try {
+      const last = Number(localStorage.getItem('shopdesk-last-backup-at') || 0);
+      const dismissed = localStorage.getItem('shopdesk-backup-nudge-dismissed') || '';
+      const today = new Date().toISOString().slice(0, 10);
+      return Date.now() - last > 7 * 24 * 60 * 60 * 1000 && dismissed !== today;
+    } catch { return false; }
+  });
   const { open: paletteOpen, setOpen: setPaletteOpen } = useCommandPalette();
 
   useEffect(() => {
@@ -82,6 +98,39 @@ export default function Layout() {
     document.addEventListener('pointerdown', onPointer);
     return () => document.removeEventListener('pointerdown', onPointer);
   }, []);
+
+  // global shortcuts — ? opens the cheatsheet, Alt+digit jumps pages
+  useEffect(() => {
+    const isTyping = (el) => {
+      if (!el) return false;
+      const tag = el.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+    };
+    const onKey = (e) => {
+      if (isTyping(e.target)) return;
+      if (e.altKey && /^Digit([0-9])$/.test(e.code)) {
+        const idx = Number(e.code.slice(5));
+        const path = ALT_JUMP[idx === 0 ? 9 : idx - 1];
+        if (path) { e.preventDefault(); play('tab'); navigate(path); }
+        return;
+      }
+      if (!e.altKey && !e.ctrlKey && !e.metaKey && (e.key === '?' || (e.shiftKey && e.key === '/'))) {
+        e.preventDefault();
+        play('open');
+        setHelpOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [navigate, play]);
+
+  const dismissBackupNudge = (recordDownload) => {
+    try {
+      if (recordDownload) localStorage.setItem('shopdesk-last-backup-at', String(Date.now()));
+      localStorage.setItem('shopdesk-backup-nudge-dismissed', new Date().toISOString().slice(0, 10));
+    } catch { /* private mode */ }
+    setShowBackupNudge(false);
+  };
 
   const initials = useMemo(() => (user?.name || 'SD').split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase(), [user?.name]);
 
@@ -163,26 +212,51 @@ export default function Layout() {
           </button>
           <div className="topbar-right">
             <LiveClock />
+            <button className="icon-btn subtle" style={{ color: 'var(--muted)', borderColor: 'var(--line)' }} title="Close the counter — today's summary & cash count" aria-label="Close the counter, view today summary" onClick={() => { play('open'); setShiftOpen(true); }}>
+              <ClipboardCheck size={17} />
+            </button>
+            <button className="icon-btn subtle" style={{ color: 'var(--muted)', borderColor: 'var(--line)' }} title={appearance.sounds ? 'Mute interface sounds' : 'Enable interface sounds'} aria-label={appearance.sounds ? 'Mute interface sounds' : 'Enable interface sounds'} aria-pressed={appearance.sounds}
+              onClick={() => { const next = !appearance.sounds; setAppearance({ sounds: next }); if (next) setTimeout(() => play('success'), 60); }}>
+              {appearance.sounds ? <Volume2 size={17} /> : <VolumeX size={17} />}
+            </button>
+            <button className="icon-btn subtle" style={{ color: 'var(--muted)', borderColor: 'var(--line)' }} title="Keyboard shortcuts ( ? )" aria-label="Show keyboard shortcuts" onClick={() => { play('open'); setHelpOpen(true); }}>
+              <Keyboard size={17} />
+            </button>
             <button className="btn btn-primary" onClick={() => navigate('/billing')} style={{ height: 38 }}>
               <Zap size={15} strokeWidth={2.4} /> <span className="btn-label">New Sale</span>
             </button>
           </div>
         </header>
 
+        {showBackupNudge && (
+          <div className="backup-nudge" role="status" style={{ margin: '12px 16px 0' }}>
+            <Download size={15} style={{ flex: 'none' }} />
+            <span><b>Backup overdue?</b> It’s been 7+ days since your last backup — one click keeps your bills safe.</span>
+            <a className="btn btn-ghost btn-sm" href="/api/backup" style={{ color: 'var(--amber)', borderColor: 'rgba(255,194,75,.4)' }} onClick={() => dismissBackupNudge(true)}>
+              <Download size={13} /> Back up now
+            </a>
+            <button className="icon-btn" style={{ width: 28, height: 28, marginLeft: 0 }} aria-label="Dismiss backup reminder" onClick={() => dismissBackupNudge(false)}>
+              <X size={15} />
+            </button>
+          </div>
+        )}
+
         <main className="content" id="main-content">
           <AnimatePresence mode="wait" initial={false}>
-            <motion.div key={location.pathname}
-              initial={{ opacity: 0, y: 14, filter: 'blur(6px)' }}
+            <motion.div key={location.pathname} className="motion-route"
+              initial={{ opacity: 0, y: 12, filter: 'blur(3px)' }}
               animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-              exit={{ opacity: 0, y: -8, filter: 'blur(4px)' }}
-              transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}>
+              exit={{ opacity: 0, y: -8, filter: 'blur(2px)' }}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}>
               <Outlet />
             </motion.div>
           </AnimatePresence>
         </main>
       </div>
 
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onShiftClose={() => setShiftOpen(true)} />
+      <ShiftClose open={shiftOpen} onClose={() => setShiftOpen(false)} />
+      <ShortcutHelp open={helpOpen} onClose={() => setHelpOpen(false)} />
     </div>
   );
 }
