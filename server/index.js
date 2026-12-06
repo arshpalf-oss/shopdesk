@@ -20,6 +20,16 @@ if (fs.existsSync(DIST)) {
     if (req.method === 'GET' && !req.path.startsWith('/api')) return res.sendFile(path.join(DIST, 'index.html'));
     next();
   });
+} else {
+  // dist/ is gitignored — a fresh clone has no built UI. Don't answer bare
+  // "Cannot GET /" like Express does; say exactly what to run.
+  app.use((req, res, next) => {
+    if (req.method === 'GET' && !req.path.startsWith('/api')) {
+      return res.status(503).type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>shopdesk — build the UI first</title><style>body{background:#0a0e17;color:#e8ecf4;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}.box{max-width:560px;padding:36px;border:1px solid #2a3350;border-radius:16px;background:#10162a}h1{font-size:19px;margin:0 0 6px;color:#b7f04f}p{color:#aab3cc;font-size:14px;line-height:1.6}code,pre{background:#0a0e17;border:1px solid #2a3350;border-radius:8px;color:#b7f04f}code{padding:2px 6px;font-size:12.5px}pre{padding:12px 14px;font-size:13px;overflow:auto}small{color:#6b7594;font-size:12px}a{color:#b7f04f}</style></head><body><div class="box"><h1>shopdesk is running — but the interface isn't built yet</h1><p>This is normal on a fresh clone: the compiled UI (\`dist/\`) is not committed to the repo. The API is alive (<a href="/api/ready">/api/ready</a>); the web pages just don't exist on this machine yet.</p><p>Fix takes one command:</p><pre>npm run build
+npm start</pre><p>Then reload <code>http://127.0.0.1:8787</code>. If the build complains about <code>esbuild</code>, approve its install script first: <code>npm approve-scripts esbuild</code> (your npm blocked it).</p><small>On the packaged desktop app this page never appears — the UI ships inside the installer.</small></div></body></html>`);
+    }
+    next();
+  });
 }
 
 // final 404 for unknown API routes
