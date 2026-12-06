@@ -2,7 +2,10 @@
 // the Express app must build, route table must be complete, auth must gate everything.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { app } from '../server/app.js';
+process.env.SHOPDESK_DB = ':memory:';
+const { initDb } = await import('../server/db.js');
+await initDb();
+const { app } = await import('../server/app.js');
 
 function registeredPaths() {
   const paths = new Set();

@@ -3,8 +3,8 @@
 // Bundles the SPA, renders it inside jsdom against a RUNNING shopdesk server,
 // and asserts that key screens render for a freshly signed-up workspace. No browser needed.
 //
-//   1. start MongoDB and set MONGODB_URI (Atlas string, or mongodb://127.0.0.1:27017/shopdesk)
-//   2. start the app:                   npm run dev
+//   1. build the SPA:                  npm run build
+//   2. start the app (local SQLite):    npm start
 //   3. in another terminal:             node tests/smoke.mjs [port]
 // A throwaway workspace is signed up for the run; it never touches existing data.
 //
@@ -99,7 +99,7 @@ async function renderRoute(route, marker) {
   let html = '';
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 150));
-    html = window.document.body.innerHTML;
+    html = window.document.body.textContent || ''; // decode entities (&amp; → &)
     if (html.includes(marker)) break;
   }
   window.close();

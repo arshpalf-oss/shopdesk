@@ -11,12 +11,11 @@ export async function api(path, { method = 'GET', body, headers } = {}) {
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = null; }
   if (!res.ok) {
-    // Our own 404/503 always carries a JSON {error}. A NON-JSON error body means the
-    // platform never reached our function — i.e. a static-only deployment (GitHub Pages
-    // or an unbuilt Vercel project). Say that, not "Request failed (404)".
+    // Our own API always answers with a JSON {error}. A NON-JSON error body means the
+    // local server vanished mid-request. Say that, not "Request failed (404)".
     const platformMiss = data === null && [404, 405, 502, 503, 504].includes(res.status);
     const message = platformMiss
-      ? 'API not reachable — this deployment is serving only the website, not the serverless API. Redeploy on Vercel with MONGODB_URI set (see README).'
+      ? 'The shopdesk server is not reachable — restart the app from its desktop icon.'
       : (data?.error || `Request failed (${res.status})`);
     const err = new Error(message);
     err.status = res.status;

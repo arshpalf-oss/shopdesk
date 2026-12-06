@@ -1,19 +1,19 @@
-// shopdesk — local / self-hosted entry point.
-// Serves the API and (if built) the SPA from one port. On Vercel, api/[...slug].js is used instead.
+// shopdesk — local entry point. Serves the API and (if built) the SPA on one port.
+// For desktop use, electron/main.cjs starts this same app in-process instead.
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { connectMongo, ROOT } from './db.js';
-import { app } from './app.js';
+import { ROOT, initDb } from './db.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DIST = path.join(ROOT, 'dist');
 const PORT = Number(process.env.PORT || 8787);
 
-await connectMongo();
+// the database must exist before any route can serve traffic
+await initDb();
+const { app } = await import('./app.js');
 
-// serve the built SPA in production (Vercel does this via static output instead)
+const DIST = path.join(ROOT, 'dist');
+
+// serve the built SPA in production
 if (fs.existsSync(DIST)) {
   app.use(express.static(DIST, { maxAge: '1h', index: false }));
   app.use((req, res, next) => {
@@ -25,6 +25,6 @@ if (fs.existsSync(DIST)) {
 // final 404 for unknown API routes
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found.' }));
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`shopdesk listening on http://0.0.0.0:${PORT} (MongoDB via MONGODB_URI${process.env.MONGODB_URI ? '' : ' — defaulting to mongodb://127.0.0.1:27017/shopdesk'})`);
+app.listen(PORT, '127.0.0.1', () => {
+  console.log(`shopdesk listening on http://127.0.0.1:${PORT} (local SQLite database)`);
 });

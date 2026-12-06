@@ -1,6 +1,6 @@
-// shopdesk — scrypt password hashing + session middleware (async, MongoDB-backed)
+// shopdesk — scrypt password hashing + session middleware (SQLite-backed)
 import crypto from 'node:crypto';
-import { models } from './db.js';
+import { db, nowLocal, newId } from './db.js';
 
 const SESSION_DAYS = 30;
 export const COOKIE = 'shopdesk_session';
@@ -23,15 +23,16 @@ export function verifyPassword(password, stored) {
   }
 }
 
-export async function createSession(user) {
+export function createSession(user) {
   const token = crypto.randomBytes(32).toString('hex');
-  const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400 * 1000);
-  await models.Session.create({ token, userId: user._id, businessId: user.businessId, expiresAt });
+  const expiresAt = Date.now() + SESSION_DAYS * 86400 * 1000;
+  db.prepare('INSERT INTO sessions (token, user_id, business_id, expires_at, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(token, user.id, user.business_id, expiresAt, nowLocal());
   return token;
 }
 
-export async function destroySession(token) {
-  await models.Session.deleteOne({ token });
+export function destroySession(token) {
+  db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
 }
 
 export function parseCookies(header = '') {
@@ -44,19 +45,21 @@ export function parseCookies(header = '') {
   return out;
 }
 
-export async function attachUser(req, _res, next) {
+export function attachUser(req, _res, next) {
   try {
     const cookies = parseCookies(req.headers.cookie || '');
     req.sessionToken = cookies[COOKIE] || null;
     req.user = null;
     req.businessId = null;
     if (req.sessionToken) {
-      const session = await models.Session.findOne({ token: req.sessionToken, expiresAt: { $gt: new Date() } }).lean();
+      // opportunistic cleanup of expired sessions
+      db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
+      const session = db.prepare('SELECT * FROM sessions WHERE token = ? AND expires_at > ?').get(req.sessionToken, Date.now());
       if (session) {
-        const user = await models.User.findById(session.userId).lean();
+        const user = db.prepare('SELECT id, name, email, role, business_id FROM users WHERE id = ?').get(session.user_id);
         if (user) {
-          req.user = { id: String(user._id), name: user.name, email: user.email, role: user.role, businessId: String(user.businessId) };
-          req.businessId = user.businessId;
+          req.user = { id: user.id, name: user.name, email: user.email, role: user.role, businessId: user.business_id };
+          req.businessId = user.business_id;
         }
       }
     }
