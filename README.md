@@ -48,7 +48,9 @@ Frontend HMR: `npm run dev:client` (Vite on :5173, proxies `/api` → :8787) + `
 
 ### Sell
 - **Billing counter (POS)** — scan/search, category chips, cart with qty controls and per-line discounts, auto CGST/SGST or interstate IGST, bill-level discount, **cash-tender change calculator**, UPI/card/bank/udhaar modes, inline customer quick-add. F2 focuses search, Ctrl+Enter completes the sale.
+- **Close the counter** — one tap in the topbar (or ⌘K → “Close the counter”) for the day’s summary: sales, bill count, cash/UPI/card/udhaar split, expenses, top movers — copy it, WhatsApp it to yourself, or print it for the ledger.
 - **Bills & Invoices** — filters, pagination, payment recording, CSV export, printable **GST tax invoice** (amount in words, live UPI QR).
+- **Keyboard-first** — `Alt+1–9/0` jumps pages, `?` shows the full shortcut sheet, `Ctrl/⌘K` palette does everything, cart survives refresh mid-bill.
 
 ### Stock
 - **Products** — SKU/barcode (one-click generator), categories with colors, GST slabs, cost & margin, reorder levels, favorites, low/out alerts, **one-click +25 restock**, stock adjustment with reasons, full **movement ledger**, delete protection for billed products.
@@ -68,7 +70,9 @@ Frontend HMR: `npm run dev:client` (Vite on :5173, proxies `/api` → :8787) + `
 - **Backup & restore** — one-click JSON export of the whole workspace; restore replaces only your workspace. Accepts v3 (Mongo-era) and v4 (desktop) exports — ids are remapped safely. The file contains password hashes — treat it like a secret.
 - **Workspace lifecycle** — admin-only **Clear all data**: wipe bills, products, customers and stock in this workspace for a fresh start. Keeps logins and the business profile.
 - **Plans** — every workspace starts on `trial` (14 days, all features, no card). Plan badge lives in Settings → Your account. (No billing is wired — this is a local single-machine app.)
-- **The vibe, your way** — aurora gradient field, film grain, floating receipt on the hero, word-rotating business types, animated KPIs, spring modals/toasts, confetti on every sale, ⌘K/Ctrl+K palette — plus synthesized UI sounds (chime on sale, coin on payment, gentle error buzz). **Everything is adjustable in Settings → Appearance & feel**: System/Dark/Light theme, five accent packs, comfortable/compact density, full/reduced motion, sound on/off with volume. Saved on your device, never forced.
+- **The vibe, your way** — aurora gradient field, film grain, floating receipt on the hero, word-rotating business types, animated KPIs, spring modals/toasts, confetti on every sale, ⌘K/Ctrl+K palette — plus synthesized UI sounds (chime on sale, coin on payment, gentle error buzz). **Everything is adjustable in Settings → Appearance & feel**: System/Dark/Light theme, five accent packs, roomy/comfortable/compact density, full/reduced motion, text size, corner style (sharp/soft/round), ambient glow on/off, high contrast, sound on/off with volume. Saved on your device, never forced.
+- **Backup babysitter** — a gentle amber nudge appears in the topbar if it’s been 7+ days since your last JSON backup; Settings shows exactly when you last backed up.
+- **WhatsApp udhaar reminders** — in any customer’s drawer, one tap opens WhatsApp with a polite, prefilled reminder of their outstanding amount.
 
 ---
 

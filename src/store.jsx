@@ -7,10 +7,14 @@ const APPEARANCE_KEY = 'shopdesk-appearance';
 export const APPEARANCE_DEFAULTS = {
   theme: 'system',        // 'dark' | 'light' | 'system'
   accent: 'lime',         // lime | amber | violet | cyan | rose
-  density: 'comfortable', // comfortable | compact
+  density: 'comfortable', // comfortable | compact | roomy
   motion: 'full',         // full | reduced
   sounds: true,           // UI sound effects
   volume: 0.5,            // 0..1
+  radius: 'soft',         // sharp | soft | round
+  contrast: 'normal',     // normal | high
+  glow: true,             // ambient aurora / glows
+  textScale: 'md',        // sm | md | lg
 };
 
 function loadAppearance() {
@@ -48,6 +52,10 @@ export function AppProvider({ children }) {
       root.dataset.accent = appearance.accent;
       root.dataset.density = appearance.density;
       root.dataset.motion = appearance.motion;
+      root.dataset.radius = appearance.radius;
+      root.dataset.contrast = appearance.contrast;
+      root.dataset.glow = appearance.glow ? 'on' : 'off';
+      root.dataset.scale = appearance.textScale;
       const meta = document.querySelector('meta[name="theme-color"]');
       if (meta) meta.setAttribute('content', root.dataset.theme === 'light' ? '#f3f5fa' : '#060a14');
     };

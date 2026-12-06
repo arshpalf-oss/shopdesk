@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search, ArrowRight, LayoutDashboard, Zap, ReceiptText, Package, Truck, Users, Factory,
   Wallet, BarChart3, Settings, Plus, UserPlus, FileDown, Loader2, ScanLine,
+  Volume2, SunMoon, ClipboardCheck,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { useApp } from '../store.jsx';
@@ -25,6 +26,9 @@ const NAV_COMMANDS = [
   { group: 'Quick actions', label: 'Add a customer', icon: UserPlus, path: '/customers?new=1' },
   { group: 'Quick actions', label: 'Record an expense', icon: Wallet, path: '/expenses?new=1' },
   { group: 'Quick actions', label: 'Download sales CSV (30 days)', icon: FileDown, href: '/api/reports/export' },
+  { group: 'Quick actions', label: 'Close the counter — day summary & cash count', icon: ClipboardCheck, action: 'shift-close' },
+  { group: 'Appearance', label: 'Toggle interface sounds', icon: Volume2, action: 'toggle-sounds' },
+  { group: 'Appearance', label: 'Flip dark / light theme', icon: SunMoon, action: 'flip-theme' },
 ];
 
 export function useCommandPalette() {
@@ -42,8 +46,8 @@ export function useCommandPalette() {
   return { open, setOpen };
 }
 
-export default function CommandPalette({ open, onClose }) {
-  const { play } = useApp();
+export default function CommandPalette({ open, onClose, onShiftClose }) {
+  const { play, appearance, setAppearance } = useApp();
   const navigate = useNavigate();
   const location = useLocation();
   const [query, setQuery] = useState('');
@@ -91,10 +95,28 @@ export default function CommandPalette({ open, onClose }) {
   const activate = useCallback((item) => {
     if (!item) return;
     play('add');
+    if (item.action) {
+      onClose();
+      if (item.action === 'shift-close') { play('open'); onShiftClose?.(); return; }
+      if (item.action === 'toggle-sounds') {
+        const next = !appearance.sounds;
+        setAppearance({ sounds: next });
+        if (next) setTimeout(() => play('success'), 60);
+        return;
+      }
+      if (item.action === 'flip-theme') {
+        const current = appearance.theme === 'system'
+          ? (window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+          : appearance.theme;
+        setAppearance({ theme: current === 'light' ? 'dark' : 'light' });
+        return;
+      }
+      return;
+    }
     if (item.href) { window.location.href = item.href; return; }
     navigate(item.path);
     onClose();
-  }, [navigate, onClose, play]);
+  }, [navigate, onClose, play, appearance.sounds, appearance.theme, setAppearance, onShiftClose]);
 
   const onKeyDown = (e) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); setActive((v) => (v + 1) % Math.max(1, items.length)); play('tab'); }
