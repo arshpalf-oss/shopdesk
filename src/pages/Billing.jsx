@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import confetti from 'canvas-confetti';
 import {
   Search, Zap, Trash2, Minus, Plus, ScanLine, ShoppingBag, Banknote, Smartphone, CreditCard,
-  Landmark, BookOpen, User, ReceiptText, Printer, X, UserPlus, TriangleAlert, BadgePercent,
+  Landmark, BookOpen, User, ReceiptText, Printer, X, UserPlus, TriangleAlert, BadgePercent, Gift,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { useApp } from '../store.jsx';
@@ -29,7 +29,10 @@ export default function Billing() {
   const [query, setQuery] = useState('');
   const [categoryId, setCategoryId] = useState('all');
   const [cart, setCart] = useState(() => {
-    try { return JSON.parse(localStorage.getItem(CART_KEY)) || []; } catch { return []; }
+    try {
+      const saved = JSON.parse(localStorage.getItem(CART_KEY)) || [];
+      return saved.map((l) => ({ ...l, line_id: l.line_id || `l-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, bv: l.bv || 0 }));
+    } catch { return []; }
   });
   const [customerId, setCustomerId] = useState('');
   const [billDiscount, setBillDiscount] = useState(0);
@@ -39,6 +42,8 @@ export default function Billing() {
   const [notes, setNotes] = useState('');
   const [completing, setCompleting] = useState(false);
   const [success, setSuccess] = useState(null);
+  const [offers, setOffers] = useState([]);
+  const [dismissedOffers, setDismissedOffers] = useState([]);
   const [showAddCustomer, setShowAddCustomer] = useState(false);
   const [newCustomer, setNewCustomer] = useState({ name: '', phone: '', gstin: '' });
   const [savingCustomer, setSavingCustomer] = useState(false);
@@ -62,6 +67,7 @@ export default function Billing() {
   }, []);
 
   useEffect(() => { loadProducts(); }, [loadProducts]);
+  useEffect(() => { api('/offers').then((o) => setOffers(o.filter((x) => x.active))).catch(() => setOffers([])); }, []);
   useEffect(() => { searchRef.current?.focus(); }, []);
   useEffect(() => {
     const cid = searchParams.get('customer');
@@ -90,9 +96,58 @@ export default function Billing() {
     });
   }, [products, query, categoryId]);
 
+  /* ---------- offers: the store's own promotions, auto-applied ---------- */
+  const offerEval = useMemo(() => {
+    const itemCount = cart.reduce((s, l) => s + l.qty, 0);
+    const billAmount = cart.reduce((s, l) => s + l.qty * l.price * (1 - (l.discount || 0) / 100), 0);
+    const applied = [];
+    for (const offer of offers) {
+      if (dismissedOffers.includes(offer.id)) continue;
+      let metric;
+      if (offer.cond_type === 'items') metric = itemCount;
+      else if (offer.cond_type === 'amount') metric = billAmount;
+      else if (offer.cond_type === 'product_items') metric = cart.filter((l) => l.product_id === offer.cond_product_id).reduce((s, l) => s + l.qty, 0);
+      else continue;
+      if (metric < offer.cond_value) continue;
+      const times = Math.max(1, Math.min(10, Math.floor(metric / (offer.cond_value || 1))));
+      if (offer.reward_type === 'fixed_off') {
+        applied.push({ offer, discount: round2(Math.min(offer.reward_amount, billAmount)) });
+      } else if (offer.reward_type === 'percent_off') {
+        const targets = offer.reward_product_id ? cart.filter((l) => l.product_id === offer.reward_product_id) : cart;
+        const base = targets.reduce((s, l) => s + l.qty * l.price * (1 - (l.discount || 0) / 100), 0);
+        if (base <= 0) continue;
+        applied.push({ offer, discount: round2((base * (offer.reward_percent || 0)) / 100), targetLines: targets.map((l) => l.line_id) });
+      } else if (offer.reward_type === 'free_items') {
+        const freeLines = [];
+        let unavailable = false;
+        for (const fi of offer.items || []) {
+          const prod = products.find((p) => p.id === fi.product_id);
+          const qty = (fi.qty || 1) * times;
+          if (!prod) { unavailable = true; break; }
+          const inCart = cart.filter((l) => l.product_id === fi.product_id).reduce((s, l) => s + l.qty, 0);
+          if (prod.stock < inCart + qty) { unavailable = true; break; }
+          freeLines.push({ product_id: prod.id, name: prod.name, unit: prod.unit, price: 0, cost: prod.cost, tax_rate: prod.tax_rate, discount: 0, qty, stock: prod.stock, bv: prod.bv || 0, line_id: `offer-${offer.id}-${prod.id}`, from_offer: offer.id, is_free: true });
+        }
+        applied.push(unavailable ? { offer, unavailable: true } : { offer, freeLines });
+      }
+    }
+    return applied;
+  }, [offers, dismissedOffers, cart, products]);
+
+  const billLines = useMemo(() => {
+    const targeted = new Map();
+    for (const a of offerEval) for (const id of a.targetLines || []) targeted.set(id, a.offer.id);
+    const lines = cart.map((l) => ({ ...l, offer_id: targeted.get(l.line_id) || '', is_free: false }));
+    for (const a of offerEval) for (const fl of a.freeLines || []) lines.push(fl);
+    return lines;
+  }, [cart, offerEval]);
+
+  const offerSavings = round2(offerEval.reduce((s, a) => s + (a.discount || 0), 0));
+  const bvTotal = round2(billLines.reduce((s, l) => s + ((l.is_free || l.offer_id) ? 0 : l.qty * (l.bv || 0)), 0));
+
   const totals = useMemo(() => {
     let gross = 0, taxable = 0, tax = 0;
-    for (const line of cart) {
+    for (const line of billLines) {
       const lineGross = line.qty * line.price;
       const lineTaxable = lineGross * (1 - (line.discount || 0) / 100);
       const lineTax = lineTaxable * (line.tax_rate || 0) / 100;
@@ -102,9 +157,10 @@ export default function Billing() {
     const cgst = isInterstate ? 0 : round2(tax / 2);
     const sgst = isInterstate ? 0 : round2(tax - cgst);
     const igst = isInterstate ? tax : 0;
-    const grand = Math.max(0, round2(taxable + tax - (Number(billDiscount) || 0)));
-    return { gross, taxable, tax, cgst, sgst, igst, grand, itemDiscount: round2(gross - taxable) };
-  }, [cart, billDiscount, isInterstate]);
+    const offerDiscount = round2(offerEval.reduce((s, a) => s + (a.discount || 0), 0));
+    const grand = Math.max(0, round2(taxable + tax - (Number(billDiscount) || 0) - offerDiscount));
+    return { gross, taxable, tax, cgst, sgst, igst, grand, itemDiscount: round2(gross - taxable), offerDiscount };
+  }, [billLines, billDiscount, isInterstate, offerEval]);
 
   const tenderedNum = Number(tendered) || 0;
   const change = paymentMethod === 'cash' ? Math.max(0, round2(tenderedNum - totals.grand)) : 0;
@@ -120,19 +176,19 @@ export default function Billing() {
         if (existing.qty + 1 > product.stock) { toast.error('Not enough stock', `Only ${product.stock} ${product.unit} available.`); return prev; }
         return prev.map((l) => l.product_id === product.id ? { ...l, qty: l.qty + 1 } : l);
       }
-      return [...prev, { product_id: product.id, name: product.name, unit: product.unit, price: product.price, cost: product.cost, tax_rate: product.tax_rate, discount: 0, qty: 1, stock: product.stock }];
+      return [...prev, { product_id: product.id, name: product.name, unit: product.unit, price: product.price, cost: product.cost, tax_rate: product.tax_rate, discount: 0, qty: 1, stock: product.stock, bv: product.bv || 0, line_id: `l-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` }];
     });
   }, [toast, play]);
 
-  const updateQty = (productId, delta) => {
+  const updateQty = (lineId, delta) => {
     setCart((prev) => prev.map((l) => {
-      if (l.product_id !== productId) return l;
+      if (l.line_id !== lineId) return l;
       const qty = Math.max(0, l.qty + delta);
       return { ...l, qty: Math.min(qty, l.stock ?? 9999) };
     }).filter((l) => l.qty > 0));
   };
-  const removeLine = (productId) => { play('remove'); setCart((prev) => prev.filter((l) => l.product_id !== productId)); };
-  const clearCart = () => { setCart([]); setBillDiscount(0); setTendered(''); setNotes(''); setCustomerId(''); };
+  const removeLine = (lineId) => { play('remove'); setCart((prev) => prev.filter((l) => l.line_id !== lineId)); };
+  const clearCart = () => { setCart([]); setDismissedOffers([]); setBillDiscount(0); setTendered(''); setNotes(''); setCustomerId(''); };
 
   const onSearchKeyDown = (e) => {
     if (e.key !== 'Enter') return;
@@ -157,7 +213,8 @@ export default function Billing() {
         payment_method: paymentMethod,
         paid: paymentMethod === 'credit' ? 0 : undefined, // credit = full udhaar; others auto-paid
         notes,
-        items: cart.map((l) => ({ product_id: l.product_id, name: l.name, qty: l.qty, price: l.price, discount: l.discount || 0, tax_rate: l.tax_rate || 0 })),
+        items: billLines.map((l) => ({ product_id: l.product_id, name: l.name, qty: l.qty, price: l.price, discount: l.discount || 0, tax_rate: l.tax_rate || 0, is_free: !!l.is_free, offer_id: l.offer_id || '' })),
+        offer_discount: totals.offerDiscount,
       };
       const invoice = await api('/invoices', { method: 'POST', body: payload });
       setSuccess(invoice);
@@ -274,9 +331,29 @@ export default function Billing() {
           </div>
           {selectedCustomer?.gstin && <div style={{ fontSize: 9.5, fontFamily: 'var(--font-mono)', color: 'var(--violet)', marginTop: 6, letterSpacing: '.06em' }}>GSTIN {selectedCustomer.gstin}</div>}
 
+          {/* offers that fired on this bill */}
+          {offers.length > 0 && (offerEval.length > 0 || dismissedOffers.length > 0) && (
+            <div className="offer-strip" aria-live="polite">
+              {offerEval.map((a) => (
+                <span key={a.offer.id} className={`offer-chip${a.unavailable ? ' warn' : ''}`}>
+                  <Gift size={12} /> {a.offer.name}{a.discount ? ` — −${fmt(a.discount)}` : ''}{a.unavailable ? ' — unavailable (not enough stock)' : ''}
+                  <button onClick={() => setDismissedOffers((prev) => [...prev, a.offer.id])} aria-label="Remove this offer from the bill"><X size={11} /></button>
+                </span>
+              ))}
+              {dismissedOffers.map((id) => {
+                const o = offers.find((x) => x.id === id);
+                return o ? (
+                  <button key={id} className="offer-chip restore" onClick={() => setDismissedOffers((prev) => prev.filter((x) => x !== id))} title="Re-apply this offer">
+                    + {o.name}
+                  </button>
+                ) : null;
+              })}
+            </div>
+          )}
+
           {/* lines */}
           <div className="cart-lines scroll-thin">
-            {cart.length === 0 ? (
+            {billLines.length === 0 ? (
               <div className="empty-state" style={{ padding: '34px 10px' }}>
                 <div className="empty-orb" style={{ width: 64, height: 64 }}><ShoppingBag size={26} strokeWidth={1.6} /></div>
                 <h3 style={{ fontSize: 14 }}>Cart is empty</h3>
@@ -284,29 +361,35 @@ export default function Billing() {
               </div>
             ) : (
               <AnimatePresence initial={false}>
-                {cart.map((line) => {
+                {billLines.map((line) => {
+                  const isOfferLine = !!line.from_offer;
                   const lineTotal = round2(line.qty * line.price * (1 - line.discount / 100) * (1 + line.tax_rate / 100));
                   return (
-                    <motion.div key={line.product_id} className="cart-line" layout
+                    <motion.div key={line.line_id} className={`cart-line${isOfferLine ? ' offer-line' : ''}`} layout
                       initial={{ opacity: 0, x: 44, scale: 0.94 }} animate={{ opacity: 1, x: 0, scale: 1 }}
                       exit={{ opacity: 0, x: 60, scale: 0.9, transition: { duration: 0.16 } }}
                       transition={{ type: 'spring', stiffness: 480, damping: 36 }}>
                       <div style={{ minWidth: 0 }}>
-                        <div className="cart-line-name">{line.name}</div>
+                        <div className="cart-line-name">{line.name}{isOfferLine && <span className="offer-free-tag"><Gift size={10} /> FREE · offer</span>}</div>
                         <div className="cart-line-meta">
-                          <span>{fmt(line.price)} × {line.qty} {line.unit}</span>
+                          <span>{isOfferLine ? 'on the house' : `${fmt(line.price)} × ${line.qty} ${line.unit}`}</span>
                           <span>· GST {line.tax_rate}%</span>
                           {line.discount > 0 && <span style={{ color: 'var(--teal)' }}>· −{line.discount}%</span>}
+                          {business?.bv_enabled && <span style={{ color: 'var(--violet)' }}>· BV {(line.is_free || line.offer_id) ? 0 : round2((line.bv || 0) * line.qty)}</span>}
                         </div>
-                        <div className="qty-ctrl" style={{ marginTop: 6 }}>
-                          <button className="qty-btn" onClick={() => updateQty(line.product_id, -1)} aria-label="Decrease"><Minus size={13} /></button>
-                          <span className="qty-num">{line.qty}</span>
-                          <button className="qty-btn" onClick={() => updateQty(line.product_id, +1)} aria-label="Increase"><Plus size={13} /></button>
-                        </div>
+                        {isOfferLine ? (
+                          <div className="cart-line-meta" style={{ marginTop: 6, color: 'var(--lime)' }}>qty {line.qty} — earned by the store offer</div>
+                        ) : (
+                          <div className="qty-ctrl" style={{ marginTop: 6 }}>
+                            <button className="qty-btn" onClick={() => updateQty(line.line_id, -1)} aria-label="Decrease"><Minus size={13} /></button>
+                            <span className="qty-num">{line.qty}</span>
+                            <button className="qty-btn" onClick={() => updateQty(line.line_id, +1)} aria-label="Increase"><Plus size={13} /></button>
+                          </div>
+                        )}
                       </div>
                       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', justifyContent: 'space-between' }}>
-                        <button className="cart-remove" onClick={() => removeLine(line.product_id)} aria-label="Remove item"><Trash2 size={15} /></button>
-                        <div className="cart-line-total">{fmt(lineTotal)}</div>
+                        <button className="cart-remove" onClick={() => { play('remove'); if (isOfferLine) setDismissedOffers((prev) => [...prev, line.from_offer]); else removeLine(line.line_id); }} aria-label={isOfferLine ? 'Dismiss offer' : 'Remove item'}><Trash2 size={15} /></button>
+                        <div className="cart-line-total">{isOfferLine ? 'FREE' : fmt(lineTotal)}</div>
                       </div>
                     </motion.div>
                   );
@@ -319,6 +402,7 @@ export default function Billing() {
           <div className="totals-box">
             <div className="totals-row"><span>Subtotal</span><span>{fmt(totals.gross)}</span></div>
             {totals.itemDiscount > 0 && <div className="totals-row discount"><span>Item discounts</span><span>− {fmt(totals.itemDiscount)}</span></div>}
+            {totals.offerDiscount > 0 && <div className="totals-row discount"><span><Gift size={11} style={{ verticalAlign: '-1px' }} /> Store offers</span><span>− {fmt(totals.offerDiscount)}</span></div>}
             <div className="totals-row"><span>Taxable value</span><span>{fmt(totals.taxable)}</span></div>
             {isInterstate ? (
               <div className="totals-row"><span>IGST</span><span>+ {fmt(totals.igst)}</span></div>
@@ -332,6 +416,7 @@ export default function Billing() {
               <input type="number" min="0" className="input mono" value={billDiscount} onChange={(e) => setBillDiscount(Math.max(0, Number(e.target.value) || 0))} style={{ width: 84, padding: '5px 8px', fontSize: 12, textAlign: 'right' }} aria-label="Bill discount" />
             </div>
             <div className="totals-row grand"><span>Total</span><b>{fmt(totals.grand)}</b></div>
+            {business?.bv_enabled && <div className="totals-row" style={{ color: 'var(--violet)', fontWeight: 600 }}><span>BV on this bill</span><b style={{ fontFamily: 'var(--font-mono)' }}>{bvTotal} BV</b></div>}
           </div>
 
           {/* interstate toggle */}
@@ -404,7 +489,12 @@ export default function Billing() {
             <div style={{ color: 'var(--muted)', fontSize: 12 }}>{success.customer_name} · {success.payment_method?.toUpperCase()}</div>
             <div style={{ fontFamily: 'var(--font-display)', fontSize: 38, fontWeight: 700, color: 'var(--lime)', margin: '12px 0 4px', letterSpacing: '-0.02em' }}>{fmt(success.grand_total)}</div>
             <div style={{ fontSize: 10.5, color: 'var(--muted)', fontFamily: 'var(--font-mono)' }}>status: {success.status.toUpperCase()}{success.status !== 'paid' ? ` · balance ₹${(success.grand_total - success.paid).toFixed(2)}` : ''}</div>
-            <div style={{ display: 'flex', gap: 10, marginTop: 18 }}>
+            <div style={{ display: 'flex', gap: 10, marginTop: 18, flexWrap: 'wrap' }}>
+              {success.bv_bill && (
+                <button className="btn btn-ghost" style={{ flex: 1, justifyContent: 'center', color: 'var(--violet)', borderColor: 'rgba(167,139,250,.45)' }} onClick={() => navigate(`/invoice/${success.id}/print?bv=1`)}>
+                  <Gift size={16} /> Print BV bill
+                </button>
+              )}
               <button className="btn btn-ghost" style={{ flex: 1, justifyContent: 'center' }} onClick={() => navigate(`/invoice/${success.id}/print`)}>
                 <Printer size={16} /> Print bill
               </button>

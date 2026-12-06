@@ -1,7 +1,7 @@
 // shopdesk — reports & GST (accountant-ready)
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  BarChart3, Download, IndianRupee, ReceiptText, ShoppingBag, Gauge, Landmark, TrendingUp, Flame, Wallet, PiggyBank, CalendarDays,
+  BarChart3, Download, IndianRupee, ReceiptText, ShoppingBag, Gauge, Landmark, TrendingUp, Flame, Wallet, PiggyBank, CalendarDays, Gift,
 } from 'lucide-react';
 import { api, PAY_METHOD_LABEL } from '../api.js';
 import { useApp } from '../store.jsx';
@@ -22,7 +22,7 @@ const PRESETS = [
 ];
 
 export default function Reports() {
-  const { money } = useApp();
+  const { money, business } = useApp();
   const toast = useToast();
   const [preset, setPreset] = useState('30d');
   const [from, setFrom] = useState(iso(addDays(-29)));
@@ -106,6 +106,8 @@ export default function Reports() {
               deltaLabel="gross profit − expenses" iconColor={data.kpis.netProfit >= 0 ? 'var(--lime)' : 'var(--rose)'} iconBg={data.kpis.netProfit >= 0 ? 'rgb(var(--lime-rgb) / .13)' : 'rgba(251,111,146,.13)'} glow={data.kpis.netProfit >= 0 ? 'rgb(var(--lime-rgb) / .3)' : 'rgba(251,111,146,.3)'} delay={0.1} />
             <KpiCard label="Avg bill size" icon={Gauge} value={data.kpis.avgBill} format={(v) => money(v, 0)}
               deltaLabel="revenue ÷ bills" iconColor="#ffc24b" iconBg="rgba(255,194,75,.12)" glow="rgba(255,194,75,.28)" delay={0.15} />
+            {business?.bv_enabled && <KpiCard label="BV earned" icon={Gift} value={data.kpis.bv ?? 0} format={(v) => `${Math.round(v)} BV`}
+              deltaLabel="offer items earn 0 BV" iconColor="#c4b5fd" iconBg="rgba(196,181,253,.14)" glow="rgba(196,181,253,.32)" delay={0.2} />}
           </div>
 
           {/* ---------- revenue chart ---------- */}

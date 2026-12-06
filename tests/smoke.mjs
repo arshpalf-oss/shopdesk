@@ -24,6 +24,7 @@ const DEMO = { email: `${RUN}@example.com`, password: 'smoke-test-123', name: 'S
 const ROUTES = [
   ['/', 'Smoke'],
   ['/billing', 'Billing'],
+  ['/offers', 'Offers'],
   ['/invoices', 'Bills &'],
   ['/products', 'Products &'],
   ['/purchases', 'Purchase'],

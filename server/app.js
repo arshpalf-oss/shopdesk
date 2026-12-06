@@ -262,6 +262,7 @@ const productSchema = z.object({
   price: z.number().min(0),
   cost: z.number().min(0).default(0),
   tax_rate: z.number().min(0).max(100).default(0),
+  bv: z.number().min(0).max(1000000).optional().default(0),
   stock: z.number().min(0).default(0),
   reorder_level: z.number().min(0).default(0),
   favorite: z.boolean().optional().default(false),
@@ -291,9 +292,9 @@ app.post('/api/products', requireAuth, asyncRoute(async (req, res) => {
   try {
     const product = db.transaction(() => {
       const pid = newId();
-      db.prepare(`INSERT INTO products (id, business_id, sku, barcode, name, category_id, unit, price, cost, tax_rate, stock, reorder_level, favorite, created_at, updated_at)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(pid, bId(req), d.sku.trim(), d.barcode, d.name, d.category_id, d.unit, d.price, d.cost, d.tax_rate, d.stock, d.reorder_level, d.favorite ? 1 : 0, nowLocal(), nowLocal());
+      db.prepare(`INSERT INTO products (id, business_id, sku, barcode, name, category_id, unit, price, cost, tax_rate, bv, stock, reorder_level, favorite, created_at, updated_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(pid, bId(req), d.sku.trim(), d.barcode, d.name, d.category_id, d.unit, d.price, d.cost, d.tax_rate, d.bv ?? 0, d.stock, d.reorder_level, d.favorite ? 1 : 0, nowLocal(), nowLocal());
       if (d.stock > 0) {
         db.prepare('INSERT INTO stock_movements (id, business_id, product_id, delta, reason, ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
           .run(newId(), bId(req), pid, d.stock, 'opening', 'Opening stock', nowLocal());
@@ -318,8 +319,8 @@ app.put('/api/products/:id', requireAuth, asyncRoute(async (req, res) => {
   const prevStock = existing.stock;
   try {
     db.transaction(() => {
-      db.prepare(`UPDATE products SET sku=?, barcode=?, name=?, category_id=?, unit=?, price=?, cost=?, tax_rate=?, stock=?, reorder_level=?, favorite=?, updated_at=? WHERE id = ?`)
-        .run(d.sku.trim(), d.barcode, d.name, d.category_id, d.unit, d.price, d.cost, d.tax_rate, d.stock, d.reorder_level, d.favorite ? 1 : 0, nowLocal(), id);
+      db.prepare(`UPDATE products SET sku=?, barcode=?, name=?, category_id=?, unit=?, price=?, cost=?, tax_rate=?, bv=?, stock=?, reorder_level=?, favorite=?, updated_at=? WHERE id = ?`)
+        .run(d.sku.trim(), d.barcode, d.name, d.category_id, d.unit, d.price, d.cost, d.tax_rate, d.bv ?? 0, d.stock, d.reorder_level, d.favorite ? 1 : 0, nowLocal(), id);
       const delta = round2(d.stock - prevStock);
       if (delta !== 0) {
         db.prepare('INSERT INTO stock_movements (id, business_id, product_id, delta, reason, ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
@@ -506,16 +507,121 @@ app.get('/api/customers/:id', requireAuth, asyncRoute(async (req, res) => {
   const customer = db.prepare('SELECT * FROM customers WHERE id = ? AND business_id = ?').get(id, bId(req));
   if (!customer) return res.status(404).json({ error: 'Customer not found.' });
   const s = db.prepare(`SELECT COUNT(*) AS bill_count, COALESCE(SUM(grand_total),0) AS total_spent,
-      COALESCE(SUM(grand_total - paid),0) AS outstanding, MAX(date) AS last_visit
-    FROM invoices WHERE business_id = ? AND customer_id = ?`).get(bId(req), id);
-  const recent = serAll(db.prepare('SELECT invoice_no, date, grand_total, paid, status, payment_method FROM invoices WHERE business_id = ? AND customer_id = ? ORDER BY seq DESC LIMIT 12').all(bId(req), id));
+      COALESCE(SUM(grand_total - paid),0) AS outstanding, MAX(date) AS last_visit,
+      COALESCE((SELECT SUM(ii.bv * ii.qty) FROM invoice_items ii JOIN invoices i2 ON i2.id = ii.invoice_id WHERE i2.customer_id = invoices.customer_id AND ii.business_id = ?), 0) AS bv_earned,
+      (SELECT COUNT(*) FROM bv_bills b WHERE b.customer_id = invoices.customer_id AND b.business_id = ?) AS bv_bill_count
+    FROM invoices WHERE business_id = ? AND customer_id = ?`).get(bId(req), bId(req), bId(req), id);
+  const recent = serAll(db.prepare('SELECT invoice_no, date, grand_total, paid, status, payment_method, bv_total FROM invoices WHERE business_id = ? AND customer_id = ? ORDER BY seq DESC LIMIT 12').all(bId(req), id));
   res.json({
     ...ser(customer),
-    stats: { bill_count: s.bill_count, total_spent: round2(s.total_spent), outstanding: round2(s.outstanding), last_visit: s.last_visit },
+    stats: { bill_count: s.bill_count, total_spent: round2(s.total_spent), outstanding: round2(s.outstanding), last_visit: s.last_visit, bv_earned: round2(s.bv_earned), bv_bill_count: s.bv_bill_count },
     recentInvoices: recent,
   });
 }));
 peopleRouter({ table: 'suppliers', label: 'suppliers', kind: 'suppliers' });
+
+// ============================================================ offers (store promotions)
+const offerSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  cond_type: z.enum(['items', 'amount', 'product_items']),
+  cond_value: z.number().positive().max(100000000),
+  cond_product_id: z.string().refine((v) => isValidId(v) || v === '' || v == null, 'Bad product').nullable().optional().transform((v) => v || null),
+  reward_type: z.enum(['free_items', 'percent_off', 'fixed_off']),
+  reward_percent: z.number().min(0).max(100).optional().default(0),
+  reward_amount: z.number().min(0).max(10000000).optional().default(0),
+  reward_product_id: z.string().refine((v) => isValidId(v) || v === '' || v == null, 'Bad product').nullable().optional().transform((v) => v || null),
+  active: z.boolean().optional().default(true),
+  items: z.array(z.object({
+    product_id: z.string().refine((v) => isValidId(v), 'Bad product'),
+    qty: z.number().positive().max(1000),
+  })).max(10).optional().default([]),
+});
+
+function loadOfferItems(businessId, offerId) {
+  return db.prepare(`SELECT oi.product_id, oi.qty, p.name, p.sku, p.price, p.bv, p.stock, p.unit
+    FROM offer_items oi JOIN products p ON p.id = oi.product_id
+    WHERE oi.business_id = ? AND oi.offer_id = ? ORDER BY oi.seq ASC`).all(businessId, offerId).map(ser);
+}
+
+function offerSemanticsError(d) {
+  if (d.cond_type === 'product_items' && !d.cond_product_id) return 'Pick the product this offer counts.';
+  if (d.reward_type === 'free_items' && !(d.items || []).length) return 'Add at least one free item for this offer.';
+  if (d.reward_type === 'percent_off' && !(d.reward_percent > 0)) return 'Enter the discount percentage (1–100).';
+  if (d.reward_type === 'fixed_off' && !(d.reward_amount > 0)) return 'Enter the flat discount amount.';
+  return null;
+}
+
+function validateOfferRefs(businessId, d) {
+  const refIds = [d.cond_product_id, d.reward_product_id, ...(d.items || []).map((i) => i.product_id)].filter(Boolean);
+  for (const rid of refIds) {
+    const found = db.prepare('SELECT id FROM products WHERE id = ? AND business_id = ?').get(rid, businessId);
+    if (!found) return 'One of the products no longer exists.';
+  }
+  return null;
+}
+
+function writeOffer(businessId, offerId, d) {
+  db.prepare(`UPDATE offers SET name=?, cond_type=?, cond_value=?, cond_product_id=?, reward_type=?, reward_percent=?, reward_amount=?, reward_product_id=?, active=? WHERE id = ? AND business_id = ?`)
+    .run(d.name, d.cond_type, d.cond_value, d.cond_product_id, d.reward_type, d.reward_percent, d.reward_amount, d.reward_product_id, d.active ? 1 : 0, offerId, businessId);
+  db.prepare('DELETE FROM offer_items WHERE business_id = ? AND offer_id = ?').run(businessId, offerId);
+  for (const it of d.items || []) {
+    db.prepare('INSERT INTO offer_items (id, business_id, offer_id, product_id, qty, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(newId(), businessId, offerId, it.product_id, it.qty, nowLocal());
+  }
+}
+
+app.get('/api/offers', requireAuth, asyncRoute(async (req, res) => {
+  const rows = db.prepare('SELECT * FROM offers WHERE business_id = ? ORDER BY seq DESC').all(bId(req));
+  res.json(rows.map((o) => ({ ...ser(o), items: loadOfferItems(bId(req), o.id) })));
+}));
+
+app.post('/api/offers', requireAuth, asyncRoute(async (req, res) => {
+  const parsed = offerSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues?.[0]?.message || 'Check the offer.' });
+  const d = parsed.data;
+  const sem = offerSemanticsError(d);
+  if (sem) return res.status(400).json({ error: sem });
+  const refErr = validateOfferRefs(bId(req), d);
+  if (refErr) return res.status(400).json({ error: refErr });
+  const oid = newId();
+  db.transaction(() => {
+    db.prepare(`INSERT INTO offers (id, business_id, name, cond_type, cond_value, cond_product_id, reward_type, reward_percent, reward_amount, reward_product_id, active, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(oid, bId(req), d.name, d.cond_type, d.cond_value, d.cond_product_id, d.reward_type, d.reward_percent, d.reward_amount, d.reward_product_id, d.active ? 1 : 0, nowLocal());
+    for (const it of d.items || []) {
+      db.prepare('INSERT INTO offer_items (id, business_id, offer_id, product_id, qty, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(newId(), bId(req), oid, it.product_id, it.qty, nowLocal());
+    }
+  })();
+  const created = db.prepare('SELECT * FROM offers WHERE id = ?').get(oid);
+  res.status(201).json({ ...ser(created), items: loadOfferItems(bId(req), oid) });
+}));
+
+app.put('/api/offers/:id', requireAuth, asyncRoute(async (req, res) => {
+  const { id } = req.params;
+  if (!isValidId(id)) return res.status(400).json({ error: 'Bad offer id.' });
+  const existing = db.prepare('SELECT * FROM offers WHERE id = ? AND business_id = ?').get(id, bId(req));
+  if (!existing) return res.status(404).json({ error: 'Offer not found.' });
+  const parsed = offerSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues?.[0]?.message || 'Check the offer.' });
+  const d = parsed.data;
+  const sem = offerSemanticsError(d);
+  if (sem) return res.status(400).json({ error: sem });
+  const refErr = validateOfferRefs(bId(req), d);
+  if (refErr) return res.status(400).json({ error: refErr });
+  db.transaction(() => writeOffer(bId(req), id, d))();
+  const updated = db.prepare('SELECT * FROM offers WHERE id = ?').get(id);
+  res.json({ ...ser(updated), items: loadOfferItems(bId(req), id) });
+}));
+
+app.delete('/api/offers/:id', requireAuth, asyncRoute(async (req, res) => {
+  const { id } = req.params;
+  if (!isValidId(id)) return res.status(400).json({ error: 'Bad offer id.' });
+  db.prepare('DELETE FROM offer_items WHERE business_id = ? AND offer_id = ?').run(bId(req), id);
+  const info = db.prepare('DELETE FROM offers WHERE id = ? AND business_id = ?').run(id, bId(req));
+  if (!info.changes) return res.status(404).json({ error: 'Offer not found.' });
+  res.json({ ok: true });
+}));
 
 // ============================================================ invoices
 function getInvoiceFull(businessId, id) {
@@ -524,6 +630,8 @@ function getInvoiceFull(businessId, id) {
   const items = db.prepare('SELECT * FROM invoice_items WHERE business_id = ? AND invoice_id = ? ORDER BY seq ASC').all(businessId, id);
   const payments = db.prepare('SELECT * FROM payments WHERE business_id = ? AND invoice_id = ? ORDER BY seq ASC').all(businessId, id);
   const customer = invoice.customer_id ? db.prepare('SELECT phone, gstin, address, city FROM customers WHERE id = ? AND business_id = ?').get(invoice.customer_id, businessId) : null;
+  const bvBill = db.prepare('SELECT * FROM bv_bills WHERE business_id = ? AND invoice_id = ?').get(businessId, id);
+  const bvItems = bvBill ? db.prepare('SELECT * FROM bv_bill_items WHERE business_id = ? AND bv_bill_id = ? ORDER BY seq ASC').all(businessId, bvBill.id) : [];
   return {
     ...ser(invoice),
     customer_phone: customer?.phone || '',
@@ -532,6 +640,7 @@ function getInvoiceFull(businessId, id) {
     customer_city: customer?.city || '',
     items: serAll(items),
     payments: serAll(payments),
+    bv_bill: bvBill ? { ...ser(bvBill), items: serAll(bvItems) } : null,
   };
 }
 
@@ -571,6 +680,9 @@ const invoiceItemSchema = z.object({
   price: z.number().min(0).max(100000000),
   discount: z.number().min(0).max(100).optional().default(0),
   tax_rate: z.number().min(0).max(100).optional().default(0),
+  // BV: units from an offer (free or on-offer discount) carry zero business value
+  is_free: z.boolean().optional().default(false),
+  offer_id: z.string().trim().max(40).optional().default(''),
 });
 
 const invoiceSchema = z.object({
@@ -578,6 +690,7 @@ const invoiceSchema = z.object({
   customer_name: z.string().trim().max(120).nullable().optional(),
   is_interstate: z.boolean().optional().default(false),
   discount: z.number().min(0).max(10000000).optional().default(0),
+  offer_discount: z.number().min(0).max(10000000).optional().default(0),
   payment_method: z.enum(['cash', 'upi', 'card', 'bank', 'credit']),
   paid: z.number().min(0).max(100000000).nullable().optional(),
   notes: z.string().trim().max(500).optional().default(''),
@@ -595,7 +708,8 @@ app.post('/api/invoices', requireAuth, asyncRoute(async (req, res) => {
     const created = db.transaction(() => {
       // ---- pass 1: compute lines and atomically reserve stock ----
       const lines = [];
-      let gross = 0, taxableSum = 0, taxSum = 0;
+      let gross = 0, taxableSum = 0, taxSum = 0, bvSum = 0;
+      let anyBvProduct = false;
       for (const item of d.items) {
         let prod = null;
         if (item.product_id) {
@@ -610,18 +724,25 @@ app.post('/api/invoices', requireAuth, asyncRoute(async (req, res) => {
           prod = db.prepare('SELECT * FROM products WHERE id = ?').get(item.product_id);
         }
         const calc = computeLine(item);
+        // BV: only products carrying BV earn it — and any unit tied to an offer earns 0
+        const prodBv = prod?.bv || 0;
+        const bvUnit = (item.is_free || item.offer_id) ? 0 : round2(prodBv);
+        const lineBv = round2(bvUnit * item.qty);
+        if (prodBv > 0) anyBvProduct = true;
+        bvSum = round2(bvSum + lineBv);
         gross = round2(gross + calc.gross);
         taxableSum = round2(taxableSum + calc.taxable);
         taxSum = round2(taxSum + calc.tax);
-        lines.push({ item, calc, prod });
+        lines.push({ item, calc, prod, bvUnit, lineBv });
       }
 
       const { cgst, sgst, igst } = gstSplit(taxSum, d.is_interstate);
-      const grand = Math.max(0, round2(taxableSum + taxSum - d.discount));
+      const offerDiscount = round2(d.offer_discount || 0);
+      const grand = Math.max(0, round2(taxableSum + taxSum - d.discount - offerDiscount));
       const paid = d.paid == null ? (d.payment_method === 'credit' ? 0 : grand) : Math.min(d.paid, grand);
       const status = invoiceStatus(paid, grand);
 
-      const business = db.prepare('SELECT invoice_prefix FROM businesses WHERE id = ?').get(id);
+      const business = db.prepare('SELECT invoice_prefix, bv_enabled FROM businesses WHERE id = ?').get(id);
       const seq = nextCounter(id, 'invoice');
       const invoiceNo = `${business?.invoice_prefix || 'INV'}-${String(seq).padStart(4, '0')}`;
       const stamp = d.date || nowLocal();
@@ -633,16 +754,30 @@ app.post('/api/invoices', requireAuth, asyncRoute(async (req, res) => {
 
       const invoiceId = newId();
       db.prepare(`INSERT INTO invoices (id, business_id, invoice_no, customer_id, customer_name, is_interstate, date,
-          subtotal, discount, taxable, cgst, sgst, igst, tax_total, grand_total, paid, payment_method, status, notes, created_by, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          subtotal, discount, taxable, cgst, sgst, igst, tax_total, grand_total, paid, bv_total, offer_discount, payment_method, status, notes, created_by, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(invoiceId, id, invoiceNo, d.customer_id, customerName, d.is_interstate ? 1 : 0, stamp,
-          gross, d.discount, taxableSum, cgst, sgst, igst, taxSum, grand, paid, d.payment_method, status, d.notes, req.user.name, stamp);
+          gross, d.discount, taxableSum, cgst, sgst, igst, taxSum, grand, paid, bvSum, offerDiscount, d.payment_method, status, d.notes, req.user.name, stamp);
 
-      for (const { item, calc, prod } of lines) {
-        db.prepare(`INSERT INTO invoice_items (id, business_id, invoice_id, product_id, name, qty, price, cost, discount, tax_rate, taxable, tax_amount, line_total, date)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      for (const { item, calc, prod, bvUnit } of lines) {
+        db.prepare(`INSERT INTO invoice_items (id, business_id, invoice_id, product_id, name, qty, price, cost, discount, tax_rate, taxable, tax_amount, line_total, bv, offer_id, is_free, date)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
           .run(newId(), id, invoiceId, prod ? prod.id : null, item.name, item.qty, item.price, prod?.cost ?? 0,
-            item.discount || 0, item.tax_rate || 0, calc.taxable, calc.tax, calc.lineTotal, stamp);
+            item.discount || 0, item.tax_rate || 0, calc.taxable, calc.tax, calc.lineTotal, bvUnit, item.offer_id || '', item.is_free ? 1 : 0, stamp);
+      }
+
+      // ---- BV bill: only when BV is on and at least one billed product carries BV ----
+      if (business?.bv_enabled && anyBvProduct) {
+        const bvBillId = newId();
+        const bvBillNo = `BV-${invoiceNo}`;
+        db.prepare(`INSERT INTO bv_bills (id, business_id, invoice_id, bv_bill_no, date, customer_id, customer_name, total_bv, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .run(bvBillId, id, invoiceId, bvBillNo, stamp, d.customer_id, customerName, bvSum, stamp);
+        for (const { item, prod, bvUnit, lineBv } of lines) {
+          db.prepare(`INSERT INTO bv_bill_items (id, business_id, bv_bill_id, product_id, name, qty, bv_unit, line_bv, is_free, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            .run(newId(), id, bvBillId, prod ? prod.id : null, item.name, item.qty, bvUnit, lineBv, item.is_free ? 1 : 0, stamp);
+        }
       }
       for (const { item, prod } of lines) {
         if (!prod) continue;
@@ -907,7 +1042,8 @@ app.get('/api/reports/summary', requireAuth, asyncRoute(async (req, res) => {
   const id = bId(req);
 
   const kpisAgg = db.prepare(`SELECT COUNT(*) AS invoices, COALESCE(SUM(grand_total),0) AS revenue,
-      COALESCE(SUM(discount),0) AS discount, COALESCE(SUM(tax_total),0) AS tax, COALESCE(SUM(paid),0) AS collected
+      COALESCE(SUM(discount),0) AS discount, COALESCE(SUM(tax_total),0) AS tax, COALESCE(SUM(paid),0) AS collected,
+      COALESCE(SUM(bv_total),0) AS bv
     FROM invoices WHERE business_id = ? AND date >= ? AND date <= ?`).get(id, start, end);
   const items = db.prepare('SELECT qty, taxable, tax_rate, tax_amount, line_total, product_id, name, cost FROM invoice_items WHERE business_id = ? AND date >= ? AND date <= ?').all(id, start, end);
   const expensesAgg = db.prepare('SELECT COALESCE(SUM(amount),0) AS total FROM expenses WHERE business_id = ? AND date >= ? AND date <= ?').get(id, start, end);
@@ -985,6 +1121,7 @@ app.get('/api/reports/summary', requireAuth, asyncRoute(async (req, res) => {
       revenue: round2(revenue), invoices: kpis.invoices, itemsSold: round2(itemsSold),
       avgBill: kpis.invoices ? round2(revenue / kpis.invoices) : 0,
       taxCollected: round2(kpis.tax),
+      bv: round2(kpis.bv || 0),
       collected: round2(kpis.collected),
       expenses: round2(expenseTotal),
       grossProfit,
@@ -1011,14 +1148,18 @@ app.get('/api/reports/export', requireAuth, asyncRoute(async (req, res) => {
 }));
 
 // ============================================================ settings & backup
-const BACKUP_TABLES = ['categories', 'products', 'customers', 'suppliers', 'invoices', 'invoice_items', 'payments', 'purchases', 'purchase_items', 'expenses', 'stock_movements', 'counters'];
+const BACKUP_TABLES = ['categories', 'products', 'customers', 'suppliers', 'invoices', 'invoice_items', 'payments', 'purchases', 'purchase_items', 'expenses', 'stock_movements', 'offers', 'offer_items', 'bv_bills', 'bv_bill_items', 'counters'];
 const TABLE_COLUMNS = {
   categories: ['id', 'name', 'color', 'created_at'],
-  products: ['id', 'sku', 'barcode', 'name', 'category_id', 'unit', 'price', 'cost', 'tax_rate', 'stock', 'reorder_level', 'favorite', 'created_at', 'updated_at'],
+  products: ['id', 'sku', 'barcode', 'name', 'category_id', 'unit', 'price', 'cost', 'tax_rate', 'bv', 'stock', 'reorder_level', 'favorite', 'created_at', 'updated_at'],
   customers: ['id', 'name', 'phone', 'email', 'gstin', 'address', 'city', 'notes', 'created_at'],
   suppliers: ['id', 'name', 'phone', 'email', 'gstin', 'address', 'city', 'notes', 'created_at'],
-  invoices: ['id', 'invoice_no', 'customer_id', 'customer_name', 'is_interstate', 'date', 'subtotal', 'discount', 'taxable', 'cgst', 'sgst', 'igst', 'tax_total', 'grand_total', 'paid', 'payment_method', 'status', 'notes', 'created_by', 'created_at'],
-  invoice_items: ['id', 'invoice_id', 'product_id', 'name', 'qty', 'price', 'cost', 'discount', 'tax_rate', 'taxable', 'tax_amount', 'line_total', 'date'],
+  invoices: ['id', 'invoice_no', 'customer_id', 'customer_name', 'is_interstate', 'date', 'subtotal', 'discount', 'taxable', 'cgst', 'sgst', 'igst', 'tax_total', 'grand_total', 'paid', 'bv_total', 'offer_discount', 'payment_method', 'status', 'notes', 'created_by', 'created_at'],
+  invoice_items: ['id', 'invoice_id', 'product_id', 'name', 'qty', 'price', 'cost', 'discount', 'tax_rate', 'taxable', 'tax_amount', 'line_total', 'bv', 'offer_id', 'is_free', 'date'],
+  offers: ['id', 'name', 'cond_type', 'cond_value', 'cond_product_id', 'reward_type', 'reward_percent', 'reward_amount', 'reward_product_id', 'active', 'created_at'],
+  offer_items: ['id', 'offer_id', 'product_id', 'qty', 'created_at'],
+  bv_bills: ['id', 'invoice_id', 'bv_bill_no', 'date', 'customer_id', 'customer_name', 'total_bv', 'created_at'],
+  bv_bill_items: ['id', 'bv_bill_id', 'product_id', 'name', 'qty', 'bv_unit', 'line_bv', 'is_free', 'created_at'],
   payments: ['id', 'invoice_id', 'amount', 'method', 'note', 'date'],
   purchases: ['id', 'purchase_no', 'supplier_id', 'supplier_name', 'date', 'subtotal', 'tax_total', 'grand_total', 'paid', 'status', 'notes', 'created_at'],
   purchase_items: ['id', 'purchase_id', 'product_id', 'name', 'qty', 'cost', 'tax_rate', 'taxable', 'tax_amount', 'line_total'],
@@ -1026,10 +1167,10 @@ const TABLE_COLUMNS = {
   stock_movements: ['id', 'product_id', 'delta', 'reason', 'ref', 'created_at'],
   counters: ['key', 'value'],
 };
-const BOOL_COLUMNS = new Set(['favorite', 'is_interstate', 'tax_inclusive']);
-const NUMERIC_COLUMNS = new Set(['price', 'cost', 'tax_rate', 'stock', 'reorder_level', 'qty', 'discount', 'amount', 'delta', 'subtotal', 'taxable', 'tax_amount', 'line_total', 'grand_total', 'paid', 'tax_total', 'cgst', 'sgst', 'igst', 'value', 'default_tax']);
-const BUSINESS_RESTORE_COLUMNS = ['name', 'owner_name', 'email', 'phone', 'address', 'city', 'state', 'pincode', 'gstin', 'invoice_prefix', 'purchase_prefix', 'upi_id', 'currency', 'tax_inclusive', 'default_tax', 'footer_note', 'terms', 'plan', 'trial_ends_at'];
-const ID_DOMAINS = ['categories', 'products', 'customers', 'suppliers', 'invoices', 'purchases'];
+const BOOL_COLUMNS = new Set(['favorite', 'is_interstate', 'tax_inclusive', 'bv_enabled', 'active', 'is_free']);
+const NUMERIC_COLUMNS = new Set(['price', 'cost', 'tax_rate', 'stock', 'reorder_level', 'qty', 'discount', 'amount', 'delta', 'subtotal', 'taxable', 'tax_amount', 'line_total', 'grand_total', 'paid', 'tax_total', 'cgst', 'sgst', 'igst', 'value', 'default_tax', 'bv', 'bv_total', 'offer_discount', 'cond_value', 'reward_percent', 'reward_amount', 'line_bv', 'total_bv']);
+const BUSINESS_RESTORE_COLUMNS = ['name', 'owner_name', 'email', 'phone', 'address', 'city', 'state', 'pincode', 'gstin', 'invoice_prefix', 'purchase_prefix', 'upi_id', 'currency', 'tax_inclusive', 'default_tax', 'footer_note', 'terms', 'plan', 'trial_ends_at', 'bv_enabled'];
+const ID_DOMAINS = ['categories', 'products', 'customers', 'suppliers', 'invoices', 'purchases', 'offers', 'bv_bills'];
 const FK_REWRITE = [
   ['products', 'category_id', 'categories'],
   ['invoices', 'customer_id', 'customers'],
@@ -1040,6 +1181,15 @@ const FK_REWRITE = [
   ['purchase_items', 'purchase_id', 'purchases'],
   ['purchase_items', 'product_id', 'products'],
   ['stock_movements', 'product_id', 'products'],
+  ['offers', 'cond_product_id', 'products'],
+  ['offers', 'reward_product_id', 'products'],
+  ['offer_items', 'offer_id', 'offers'],
+  ['offer_items', 'product_id', 'products'],
+  ['invoice_items', 'offer_id', 'offers'],
+  ['bv_bills', 'invoice_id', 'invoices'],
+  ['bv_bills', 'customer_id', 'customers'],
+  ['bv_bill_items', 'bv_bill_id', 'bv_bills'],
+  ['bv_bill_items', 'product_id', 'products'],
 ];
 
 app.get('/api/settings', requireAuth, asyncRoute(async (req, res) => {
@@ -1063,14 +1213,15 @@ const settingsSchema = z.object({
   currency: z.enum(['INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD']),
   footer_note: z.string().trim().max(300).optional().default(''),
   terms: z.string().trim().max(300).optional().default(''),
+  bv_enabled: z.boolean().optional().default(false),
 });
 
 app.put('/api/settings', requireAdmin, asyncRoute(async (req, res) => {
   const parsed = settingsSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues?.[0]?.message || 'Check the settings.' });
   const d = parsed.data;
-  db.prepare(`UPDATE businesses SET name=?, owner_name=?, email=?, phone=?, address=?, city=?, state=?, pincode=?, gstin=?, invoice_prefix=?, purchase_prefix=?, upi_id=?, currency=?, footer_note=?, terms=? WHERE id = ?`)
-    .run(d.name, d.owner_name, d.email, d.phone, d.address, d.city, d.state, d.pincode, d.gstin.toUpperCase(), d.invoice_prefix.toUpperCase(), d.purchase_prefix.toUpperCase(), d.upi_id, d.currency, d.footer_note, d.terms, bId(req));
+  db.prepare(`UPDATE businesses SET name=?, owner_name=?, email=?, phone=?, address=?, city=?, state=?, pincode=?, gstin=?, invoice_prefix=?, purchase_prefix=?, upi_id=?, currency=?, footer_note=?, terms=?, bv_enabled=? WHERE id = ?`)
+    .run(d.name, d.owner_name, d.email, d.phone, d.address, d.city, d.state, d.pincode, d.gstin.toUpperCase(), d.invoice_prefix.toUpperCase(), d.purchase_prefix.toUpperCase(), d.upi_id, d.currency, d.footer_note, d.terms, d.bv_enabled ? 1 : 0, bId(req));
   res.json(ser(db.prepare('SELECT * FROM businesses WHERE id = ?').get(bId(req))));
 }));
 

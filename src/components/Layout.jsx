@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  LayoutDashboard, Zap, ReceiptText, Package, Truck, Users, Factory, Wallet, BarChart3,
+  LayoutDashboard, Zap, ReceiptText, Package, Truck, Users, Factory, Wallet, BarChart3, BadgePercent,
   Settings as SettingsIcon, Search, PanelLeftClose, PanelLeftOpen, LogOut, Menu, X,
   Volume2, VolumeX, ClipboardCheck, Keyboard, Download,
 } from 'lucide-react';
@@ -18,6 +18,7 @@ const NAV = [
     { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
     { to: '/billing', label: 'New Sale', icon: Zap, highlight: true },
     { to: '/invoices', label: 'Bills & Invoices', icon: ReceiptText },
+    { to: '/offers', label: 'Offers', icon: BadgePercent },
   ]},
   { section: 'Stock', items: [
     { to: '/products', label: 'Products', icon: Package, badgeKey: 'lowStock' },

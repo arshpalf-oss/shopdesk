@@ -1,7 +1,7 @@
 // shopdesk — printable GST tax invoice (/invoice/:id/print)
 import React, { useEffect, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { Printer, ArrowLeft, ShieldCheck } from 'lucide-react';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { Printer, ArrowLeft, ShieldCheck, Gift, FileText } from 'lucide-react';
 import { api, amountInWords, PAY_METHOD_LABEL } from '../api.js';
 import { useApp } from '../store.jsx';
 
@@ -9,6 +9,8 @@ export default function PrintInvoice() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { money, currency } = useApp();
+  const [searchParams] = useSearchParams();
+  const bvMode = searchParams.get('bv') === '1';
   const [invoice, setInvoice] = useState(null);
   const [error, setError] = useState('');
   const [qr, setQr] = useState(null);
@@ -18,7 +20,7 @@ export default function PrintInvoice() {
   }, [id]);
 
   useEffect(() => {
-    if (!invoice) return;
+    if (!invoice || bvMode) return;
     api(`/pay-qr?amount=${invoice.grand_total.toFixed(2)}&note=${encodeURIComponent(invoice.invoice_no)}`)
       .then((d) => setQr(d.qr))
       .catch(() => setQr(null));
@@ -36,6 +38,113 @@ export default function PrintInvoice() {
     return <div className="print-shell"><div className="invoice-sheet"><div className="skeleton" style={{ height: 500 }} /></div></div>;
   }
 
+
+  if (bvMode) {
+    const bv = invoice.bv_bill;
+    const dateBv = new Date(String(invoice.date).replace(' ', 'T'));
+    return (
+      <div className="print-shell">
+        <div className="print-actions">
+          <button className="btn btn-ghost" style={{ background: '#fff', color: '#111', border: '1px solid #ccc' }} onClick={() => navigate(`/invoice/${invoice.id}/print`)}>
+            <FileText size={16} /> GST bill
+          </button>
+          <button className="btn btn-ghost" style={{ background: '#fff', color: '#111', border: '1px solid #ccc' }} onClick={() => navigate('/invoices')}>
+            <ArrowLeft size={16} /> Back to bills
+          </button>
+          <button className="btn btn-primary" onClick={() => window.print()}>
+            <Printer size={16} /> Print / Save PDF
+          </button>
+        </div>
+        <div className="invoice-sheet">
+          {!bv ? (
+            <p style={{ padding: 30, textAlign: 'center' }}>No BV on this bill — none of its items carry Business Value.</p>
+          ) : (
+            <>
+              <div className="inv-head">
+                <div>
+                  <div className="inv-biz-name">{(invoice.business || {}).name || 'Your Business'}</div>
+                  <div className="inv-tag" style={{ color: '#6d28d9' }}>BV Statement · Business Value</div>
+                  <div style={{ marginTop: 8, fontSize: 11, lineHeight: 1.65, color: '#333' }}>
+                    <div>{[(invoice.business || {}).address].filter(Boolean)}</div>
+                    <div>{[(invoice.business || {}).city, (invoice.business || {}).state, (invoice.business || {}).pincode].filter(Boolean).join(', ')}</div>
+                    {(invoice.business || {}).phone && <div>Ph: {(invoice.business || {}).phone}</div>}
+                  </div>
+                </div>
+                <div className="inv-meta">
+                  <div style={{ fontFamily: 'JetBrains Mono', fontSize: 8, letterSpacing: '.22em', color: '#666' }}>BV BILL NO</div>
+                  <b>{bv.bv_bill_no}</b>
+                  <div style={{ marginTop: 8 }}>
+                    <div style={{ fontFamily: 'JetBrains Mono', fontSize: 8, letterSpacing: '.22em', color: '#666' }}>LINKED INVOICE</div>
+                    <div>{invoice.invoice_no}</div>
+                  </div>
+                  <div style={{ marginTop: 8 }}>
+                    <div style={{ fontFamily: 'JetBrains Mono', fontSize: 8, letterSpacing: '.22em', color: '#666' }}>DATE</div>
+                    <div>{dateBv.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="inv-bill-row">
+                <div>
+                  <b>BV account</b>
+                  <div style={{ fontSize: 13, fontWeight: 700 }}>{invoice.customer_name}</div>
+                  {invoice.customer_phone && <div>{invoice.customer_phone}</div>}
+                </div>
+                <div style={{ textAlign: 'right' }}>
+                  <b>Type</b>
+                  <div style={{ fontWeight: 700 }}>EARNED</div>
+                </div>
+              </div>
+
+              <table className="inv-table">
+                <thead>
+                  <tr><th>#</th><th>Item</th><th className="num">Qty</th><th className="num">BV / unit</th><th className="num">BV earned</th></tr>
+                </thead>
+                <tbody>
+                  {bv.items.map((it, i) => (
+                    <tr key={it.id}>
+                      <td>{i + 1}</td>
+                      <td>{it.name}{it.is_free && <span style={{ marginLeft: 6, fontSize: 8, fontFamily: 'JetBrains Mono', letterSpacing: '.14em', background: '#ede9fe', color: '#6d28d9', borderRadius: 4, padding: '1px 5px' }}>OFFER · FREE</span>}</td>
+                      <td className="num">{it.qty}</td>
+                      <td className="num">{it.bv_unit}</td>
+                      <td className="num">{it.line_bv}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
+              <div className="inv-totals">
+                <table>
+                  <tbody>
+                    <tr><td style={{ color: '#555' }}>Items</td><td className="num">{bv.items.length}</td></tr>
+                    <tr className="grand"><td>Total BV</td><td className="num" style={{ color: '#6d28d9' }}>{bv.total_bv} BV</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="inv-foot">
+                <div style={{ flex: 1 }}>
+                  <div className="inv-words">
+                    <b>About this statement</b>
+                    BV (Business Value) is a loyalty / business-value unit of this store — it is not cash, not legal tender, and not redeemable outside this business. Items received free or at an offer discount record <b>0 BV</b> by design.
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 12, fontSize: 9, color: '#555', fontFamily: 'JetBrains Mono', letterSpacing: '.08em' }}>
+                    <ShieldCheck size={12} /> COMPUTER GENERATED BV STATEMENT · shopdesk
+                  </div>
+                </div>
+                <div className="inv-sign">
+                  <div className="line" />
+                  <div style={{ fontWeight: 700 }}>For {(invoice.business || {}).name || 'Your Business'}</div>
+                  <div style={{ color: '#666' }}>Authorised signatory</div>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   const b = invoice.business || {};
   const interstate = !!invoice.is_interstate;
   const date = new Date(String(invoice.date).replace(' ', 'T'));
@@ -47,6 +156,11 @@ export default function PrintInvoice() {
         <button className="btn btn-ghost" style={{ background: '#fff', color: '#111', border: '1px solid #ccc' }} onClick={() => navigate('/invoices')}>
           <ArrowLeft size={16} /> Back to bills
         </button>
+        {invoice.bv_bill && (
+          <button className="btn btn-ghost" style={{ background: '#fff', color: '#6d28d9', border: '1px solid #d8ccff' }} onClick={() => navigate(`/invoice/${invoice.id}/print?bv=1`)}>
+            <Gift size={16} /> BV bill ({invoice.bv_bill.total_bv} BV)
+          </button>
+        )}
         <button className="btn btn-primary" onClick={() => window.print()}>
           <Printer size={16} /> Print / Save PDF
         </button>

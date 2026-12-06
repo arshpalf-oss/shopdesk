@@ -761,3 +761,26 @@ html[data-scale="lg"] { zoom: 1.09; }
   .shift-print .no-print { display: none !important; }
   @page { margin: 12mm; }
 }
+
+/* ---------- store offers (promotions) + BV ---------- */
+.offer-strip { display: flex; gap: 6px; flex-wrap: wrap; margin: 2px 0 10px; }
+.offer-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 10.5px; font-weight: 600; color: var(--lime); background: rgb(var(--lime-rgb) / .1); border: 1px solid rgb(var(--lime-rgb) / .35); border-radius: 99px; padding: 4px 6px 4px 10px; }
+.offer-chip button { background: none; border: none; color: inherit; cursor: pointer; display: grid; place-items: center; padding: 2px; border-radius: 99px; opacity: .75; }
+.offer-chip button:hover { opacity: 1; background: rgb(var(--lime-rgb) / .22); }
+.offer-chip.warn { color: var(--amber); background: rgba(255,194,75,.1); border-color: rgba(255,194,75,.4); }
+.offer-chip.restore { background: transparent; border-style: dashed; color: var(--muted); cursor: pointer; padding: 4px 10px; transition: color .15s, border-color .15s; }
+.offer-chip.restore:hover { color: var(--lime); border-color: rgb(var(--lime-rgb) / .5); }
+.cart-line.offer-line { border-color: rgb(var(--lime-rgb) / .4); background: rgb(var(--lime-rgb) / .06); }
+.offer-free-tag { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; font-family: var(--font-mono); font-size: 8.5px; letter-spacing: .12em; color: var(--lime); background: rgb(var(--lime-rgb) / .14); border: 1px solid rgb(var(--lime-rgb) / .35); padding: 2px 7px; border-radius: 99px; vertical-align: 2px; }
+[data-theme="light"] .cart-line.offer-line { background: rgba(77,124,15,.08); border-color: rgba(77,124,15,.35); }
+[data-theme="light"] .offer-free-tag { color: #3f6212; background: rgba(132,204,22,.25); }
+
+/* offer create/edit — sentence builder */
+.offer-preview { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--radius-sm); border: 1px solid rgb(var(--lime-rgb) / .3); background: rgb(var(--lime-rgb) / .07); font-size: 12.5px; line-height: 1.55; }
+.offer-preview b { color: var(--lime); }
+.offer-items-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.offer-card { display: flex; gap: 14px; align-items: center; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); transition: border-color .2s; }
+.offer-card:hover { border-color: var(--line-strong); }
+.offer-card.off { opacity: .55; }
+.offer-desc { font-size: 11.5px; color: var(--muted); line-height: 1.6; }
+.offer-desc b { color: var(--text); font-weight: 600; }

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { ROOT, initDb } from './db.js';
 
 const PORT = Number(process.env.PORT || 8787);
+const HOST = process.env.HOST || '127.0.0.1';
 
 // the database must exist before any route can serve traffic
 await initDb();
@@ -35,6 +36,6 @@ npm start</pre><p>Then reload <code>http://127.0.0.1:8787</code>. If the build c
 // final 404 for unknown API routes
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found.' }));
 
-app.listen(PORT, '127.0.0.1', () => {
-  console.log(`shopdesk listening on http://127.0.0.1:${PORT} (local SQLite database)`);
+app.listen(PORT, HOST, () => {
+  console.log(`shopdesk listening on http://${HOST}:${PORT} (local SQLite database)`);
 });
