@@ -7,6 +7,7 @@ import { db, newId, round2, fmtDateTime, nowLocal, isoDate, dayRange, rangeBound
 import { attachUser, requireAuth, requireAdmin, hashPassword, verifyPassword, createSession, destroySession, sessionCookie, clearSessionCookie, COOKIE } from './auth.js';
 import { clearBusinessData } from './reset.js';
 import { computeLine, invoiceStatus, gstSplit } from './billing.js';
+import { deriveJournal, chartFor, trialBalance, receivableAging } from './ledger.js';
 
 export const app = express();
 app.disable('x-powered-by');
@@ -54,6 +55,8 @@ const audit = (req, action, entity, detail) => {
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const escapeSearch = (s) => escapeRegExp(String(s || '').trim());
 const parseLocalDay = (iso) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); };
+const dayBefore = (iso) => { const d = parseLocalDay(iso); d.setDate(d.getDate() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const dayOf = (s) => String(s || '').slice(0, 10);
 const bId = (req) => req.businessId;
 const isDup = (err) => err?.code === 'SQLITE_CONSTRAINT_UNIQUE' || String(err?.message || '').includes('UNIQUE');
 const L = (row) => ser(row);
@@ -284,6 +287,7 @@ const productSchema = z.object({
   tax_rate: z.number().min(0).max(100).default(0),
   bv: z.number().min(0).max(1000000).optional().default(0),
   track_batches: z.boolean().optional().default(false),
+  hsn: z.string().trim().max(8).regex(/^(\d{4}(\d{2}(\d{2})?)?)?$/, 'HSN must be 4, 6 or 8 digits').optional().default(''),
   stock: z.number().min(0).default(0),
   reorder_level: z.number().min(0).default(0),
   favorite: z.boolean().optional().default(false),
@@ -313,9 +317,9 @@ app.post('/api/products', requireAuth, asyncRoute(async (req, res) => {
   try {
     const product = db.transaction(() => {
       const pid = newId();
-      db.prepare(`INSERT INTO products (id, business_id, sku, barcode, name, category_id, unit, price, cost, tax_rate, bv, track_batches, stock, reorder_level, favorite, created_at, updated_at)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(pid, bId(req), d.sku.trim(), d.barcode, d.name, d.category_id, d.unit, d.price, d.cost, d.tax_rate, d.bv ?? 0, d.track_batches ? 1 : 0, d.stock, d.reorder_level, d.favorite ? 1 : 0, nowLocal(), nowLocal());
+      db.prepare(`INSERT INTO products (id, business_id, sku, barcode, name, category_id, unit, price, cost, tax_rate, bv, track_batches, hsn, stock, reorder_level, favorite, created_at, updated_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(pid, bId(req), d.sku.trim(), d.barcode, d.name, d.category_id, d.unit, d.price, d.cost, d.tax_rate, d.bv ?? 0, d.track_batches ? 1 : 0, d.hsn || '', d.stock, d.reorder_level, d.favorite ? 1 : 0, nowLocal(), nowLocal());
       if (d.stock > 0) {
         db.prepare('INSERT INTO stock_movements (id, business_id, product_id, delta, reason, ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
           .run(newId(), bId(req), pid, d.stock, 'opening', 'Opening stock', nowLocal());
@@ -340,8 +344,8 @@ app.put('/api/products/:id', requireAuth, asyncRoute(async (req, res) => {
   const prevStock = existing.stock;
   try {
     db.transaction(() => {
-      db.prepare(`UPDATE products SET sku=?, barcode=?, name=?, category_id=?, unit=?, price=?, cost=?, tax_rate=?, bv=?, track_batches=?, stock=?, reorder_level=?, favorite=?, updated_at=? WHERE id = ?`)
-        .run(d.sku.trim(), d.barcode, d.name, d.category_id, d.unit, d.price, d.cost, d.tax_rate, d.bv ?? 0, d.track_batches ? 1 : 0, d.stock, d.reorder_level, d.favorite ? 1 : 0, nowLocal(), id);
+      db.prepare(`UPDATE products SET sku=?, barcode=?, name=?, category_id=?, unit=?, price=?, cost=?, tax_rate=?, bv=?, track_batches=?, hsn=?, stock=?, reorder_level=?, favorite=?, updated_at=? WHERE id = ?`)
+        .run(d.sku.trim(), d.barcode, d.name, d.category_id, d.unit, d.price, d.cost, d.tax_rate, d.bv ?? 0, d.track_batches ? 1 : 0, d.hsn || '', d.stock, d.reorder_level, d.favorite ? 1 : 0, nowLocal(), id);
       const delta = round2(d.stock - prevStock);
       if (delta !== 0) {
         db.prepare('INSERT INTO stock_movements (id, business_id, product_id, delta, reason, ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
@@ -818,10 +822,10 @@ app.post('/api/invoices', requireAuth, asyncRoute(async (req, res) => {
           gross, d.discount, taxableSum, cgst, sgst, igst, taxSum, grand, paid, bvSum, offerDiscount, d.payment_method, status, d.notes, req.user.name, stamp);
 
       for (const { item, calc, prod, bvUnit } of lines) {
-        db.prepare(`INSERT INTO invoice_items (id, business_id, invoice_id, product_id, name, qty, price, cost, discount, tax_rate, taxable, tax_amount, line_total, bv, offer_id, is_free, date)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        db.prepare(`INSERT INTO invoice_items (id, business_id, invoice_id, product_id, name, qty, price, cost, discount, tax_rate, taxable, tax_amount, line_total, bv, hsn, offer_id, is_free, date)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
           .run(newId(), id, invoiceId, prod ? prod.id : null, item.name, item.qty, item.price, prod?.cost ?? 0,
-            item.discount || 0, item.tax_rate || 0, calc.taxable, calc.tax, calc.lineTotal, bvUnit, item.offer_id || '', item.is_free ? 1 : 0, stamp);
+            item.discount || 0, item.tax_rate || 0, calc.taxable, calc.tax, calc.lineTotal, bvUnit, prod?.hsn || '', item.offer_id || '', item.is_free ? 1 : 0, stamp);
       }
 
       // ---- BV bill: only when BV is on and at least one billed product carries BV ----
@@ -1219,11 +1223,11 @@ app.get('/api/reports/export', requireAuth, asyncRoute(async (req, res) => {
 const BACKUP_TABLES = ['categories', 'products', 'batches', 'customers', 'suppliers', 'invoices', 'invoice_items', 'payments', 'purchases', 'purchase_items', 'expenses', 'stock_movements', 'offers', 'offer_items', 'bv_bills', 'bv_bill_items', 'counters'];
 const TABLE_COLUMNS = {
   categories: ['id', 'name', 'color', 'created_at'],
-  products: ['id', 'sku', 'barcode', 'name', 'category_id', 'unit', 'price', 'cost', 'tax_rate', 'bv', 'stock', 'reorder_level', 'favorite', 'created_at', 'updated_at'],
+  products: ['id', 'sku', 'barcode', 'name', 'category_id', 'unit', 'price', 'cost', 'tax_rate', 'bv', 'track_batches', 'hsn', 'stock', 'reorder_level', 'favorite', 'created_at', 'updated_at'],
   customers: ['id', 'name', 'phone', 'email', 'gstin', 'address', 'city', 'notes', 'created_at'],
   suppliers: ['id', 'name', 'phone', 'email', 'gstin', 'address', 'city', 'notes', 'created_at'],
   invoices: ['id', 'invoice_no', 'customer_id', 'customer_name', 'is_interstate', 'date', 'subtotal', 'discount', 'taxable', 'cgst', 'sgst', 'igst', 'tax_total', 'grand_total', 'paid', 'bv_total', 'offer_discount', 'payment_method', 'status', 'notes', 'created_by', 'created_at'],
-  invoice_items: ['id', 'invoice_id', 'product_id', 'name', 'qty', 'price', 'cost', 'discount', 'tax_rate', 'taxable', 'tax_amount', 'line_total', 'bv', 'offer_id', 'is_free', 'date'],
+  invoice_items: ['id', 'invoice_id', 'product_id', 'name', 'qty', 'price', 'cost', 'discount', 'tax_rate', 'taxable', 'tax_amount', 'line_total', 'bv', 'hsn', 'offer_id', 'is_free', 'date'],
   offers: ['id', 'name', 'cond_type', 'cond_value', 'cond_product_id', 'reward_type', 'reward_percent', 'reward_amount', 'reward_product_id', 'active', 'created_at'],
   offer_items: ['id', 'offer_id', 'product_id', 'qty', 'created_at'],
   bv_bills: ['id', 'invoice_id', 'bv_bill_no', 'date', 'customer_id', 'customer_name', 'total_bv', 'created_at'],
@@ -1498,6 +1502,7 @@ const AI_SYSTEM = `You are shopdesk AI, the counter assistant inside shopdesk �
 - For questions ("what did I sell today", "what expires soon", "low stock?"), call the read tools and answer from real data.
 - If the request is vague, ask ONE short question instead of guessing.
 - How-to questions ("how do I do X in shopdesk?"): answer with short numbered steps for the exact screen (Billing, Products, Settings...) and point the owner to Help & Tutorials in the sidebar — every feature has a guide there.
+- Books: sidebar → Ledger & Books (Money) = double-entry Dr/Cr journal, account statements, trial balance, CSV export. Reports & GST → HSN / SAC-wise summary = GSTR-1 Table 12. HSN codes live on Products → Edit.
 - Keep replies under 80 words. No markdown headings.`;
 
 const aiReadTools = () => [
@@ -1506,6 +1511,7 @@ const aiReadTools = () => [
   { type: 'function', function: { name: 'today_summary', description: "Today's sales count, revenue, udhaar outstanding, low-stock count.", parameters: { type: 'object', properties: {} } } },
   { type: 'function', function: { name: 'expiring_batches', description: 'Batches expiring within N days (default 30).', parameters: { type: 'object', properties: { days: { type: 'number' } } } } },
   { type: 'function', function: { name: 'low_stock', description: 'Products at or below reorder level.', parameters: { type: 'object', properties: {} } } },
+  { type: 'function', function: { name: 'ledger_summary', description: 'Double-entry book totals for the last N days: sales, receipts, purchases, expenses, receivable/payable balances, trial-balance status.', parameters: { type: 'object', properties: { days: { type: 'number' } } } } },
 ];
 const AI_WRITE_TOOLS = [
   { type: 'function', function: { name: 'build_bill', description: 'Propose a bill. The owner reviews the cart at the counter before saving — you never complete a sale yourself.', parameters: { type: 'object', properties: { lines: { type: 'array', items: { type: 'object', properties: { query: { type: 'string', description: 'Product name as the owner would say it' }, qty: { type: 'number' } }, required: ['query', 'qty'] } }, customer_name: { type: 'string' }, payment_method: { type: 'string', enum: ['cash', 'upi', 'card', 'bank', 'credit'] } }, required: ['lines'] } } },
@@ -1548,7 +1554,7 @@ function runReadTool(req, name, args) {
   const q = String(args?.query || '').trim();
   if (name === 'search_products') {
     const term = likeTerm(escapeSearch(q));
-    const rows = db.prepare(`SELECT id, sku, name, price, cost, stock, unit, bv, track_batches FROM products
+    const rows = db.prepare(`SELECT id, sku, name, price, cost, stock, unit, bv, track_batches, hsn FROM products
       WHERE business_id = ? AND (lower(name) LIKE lower(?) ESCAPE '\\' OR lower(sku) LIKE lower(?) ESCAPE '\\' OR barcode = ?) ORDER BY name LIMIT 8`)
       .all(id, term, term, q);
     return { items: serAll(rows) };
@@ -1579,6 +1585,21 @@ function runReadTool(req, name, args) {
   if (name === 'low_stock') {
     const rows = db.prepare('SELECT name, stock, unit, reorder_level FROM products WHERE business_id = ? AND stock <= reorder_level ORDER BY stock ASC LIMIT 12').all(id);
     return { items: serAll(rows) };
+  }
+  if (name === 'ledger_summary') {
+    const days = Math.max(1, Math.min(365, Number(args?.days) || 30));
+    const d0 = new Date(); d0.setDate(d0.getDate() - (days - 1));
+    const from = isoDate(d0);
+    const entries = deriveJournal(id, { from });
+    const tb = trialBalance(entries);
+    const sum = (src) => round2(entries.filter((e) => e.source === src).reduce((t, e) => t + e.total, 0));
+    const net = (code) => { const r = tb.rows.find((x) => x.code === code); return r ? round2(r.balance) : 0; };
+    return {
+      days, from, to: isoDate(),
+      sale_total: sum('sale'), receipt_total: sum('receipt'), purchase_total: sum('purchase'), expense_total: sum('expense'),
+      receivable_balance: net('1100'), payable_balance: round2(-net('2000')),
+      trial_balance: tb.balanced ? 'balanced' : 'OUT OF BALANCE',
+    };
   }
   return { error: 'unknown tool' };
 }
@@ -1646,6 +1667,106 @@ app.post('/api/ai/chat', requireAuth, asyncRoute(async (req, res) => {
   } finally {
     clearTimeout(timeout);
   }
+}));
+
+app.get('/api/reports/hsn', requireAuth, asyncRoute(async (req, res) => {
+  const from = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).catch('1970-01-01').parse(String(req.query.from || '1970-01-01'));
+  const to = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).catch('2999-12-31').parse(String(req.query.to || '2999-12-31'));
+  const rows = db.prepare(`SELECT COALESCE(NULLIF(ii.hsn, ''), '(no HSN)') AS hsn,
+      COUNT(*) AS lines,
+      SUM(ii.qty) AS qty,
+      SUM(ii.taxable) AS taxable,
+      SUM(CASE WHEN inv.is_interstate = 1 THEN ii.tax_amount ELSE 0 END) AS igst,
+      SUM(CASE WHEN inv.is_interstate = 0 THEN ii.tax_amount / 2 ELSE 0 END) AS cgst,
+      SUM(CASE WHEN inv.is_interstate = 0 THEN ii.tax_amount / 2 ELSE 0 END) AS sgst,
+      SUM(ii.tax_amount) AS tax
+    FROM invoice_items ii JOIN invoices inv ON inv.id = ii.invoice_id AND inv.business_id = ii.business_id
+    WHERE ii.business_id = ? AND substr(ii.date, 1, 10) BETWEEN ? AND ?
+    GROUP BY COALESCE(NULLIF(ii.hsn, ''), '(no HSN)')
+    ORDER BY taxable DESC`).all(bId(req), from, to)
+    .map((r) => ({ ...r, qty: round2(r.qty), taxable: round2(r.taxable), igst: round2(r.igst), cgst: round2(r.cgst), sgst: round2(r.sgst), tax: round2(r.tax) }));
+  const totals = rows.reduce((acc, r) => ({ taxable: round2(acc.taxable + r.taxable), igst: round2(acc.igst + r.igst), cgst: round2(acc.cgst + r.cgst), sgst: round2(acc.sgst + r.sgst), tax: round2(acc.tax + r.tax) }), { taxable: 0, igst: 0, cgst: 0, sgst: 0, tax: 0 });
+  res.json({ rows, totals, from, to });
+}));
+
+// ---- ledger (double-entry, derived) --------------------------------------
+const HISTORY_CAP = 4000;
+const journalQuery = (req) => {
+  const from = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).catch('').parse(String(req.query.from || ''));
+  const to = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).catch('').parse(String(req.query.to || ''));
+  const sources = String(req.query.source || '').split(',').map((x) => x.trim()).filter(Boolean);
+  const account = String(req.query.account || '').trim();
+  const q = String(req.query.q || '').trim().toLowerCase();
+  const min = Number(req.query.min) || 0;
+  const max = Number(req.query.max) || 0;
+  return { from, to, sources, account, q, min, max };
+};
+const applyJournalFilters = (entries, { sources, account, q, min, max }) => entries.filter((e) => {
+  if (sources.length && !sources.includes(e.source)) return false;
+  if (account && !e.lines.some((l) => l.account === account)) return false;
+  if (q && !e.narration.toLowerCase().includes(q)) return false;
+  if (min && e.total < min) return false;
+  if (max && e.total > max) return false;
+  return true;
+});
+
+app.get('/api/ledger/journal', requireAuth, asyncRoute(async (req, res) => {
+  const f = journalQuery(req);
+  const all = deriveJournal(bId(req), { from: f.from, to: f.to });
+  const filtered = applyJournalFilters(all, f);
+  const limit = Math.min(Math.max(Number(req.query.limit) || 500, 1), 1000);
+  const offset = Math.max(Number(req.query.offset) || 0, 0);
+  const page = filtered.slice(offset, offset + limit);
+  const chart = chartFor(all);
+  res.json({ entries: page, total: filtered.length, totalUnfiltered: all.length, limit, offset, accounts: chart,
+    totals: { debit: round2(filtered.reduce((s, e) => s + e.total, 0)) } });
+}));
+
+app.get('/api/ledger/accounts', requireAuth, asyncRoute(async (req, res) => {
+  const f = journalQuery(req);
+  const all = deriveJournal(bId(req), { from: f.from, to: f.to });
+  const tb = trialBalance(all);
+  res.json({ accounts: tb.rows, balanced: tb.balanced, totalDebit: tb.totalDebit, totalCredit: tb.totalCredit });
+}));
+
+app.get('/api/ledger/account/:code', requireAuth, asyncRoute(async (req, res) => {
+  const code = String(req.params.code || '');
+  const f = journalQuery(req);
+  const opening = deriveJournal(bId(req), { to: f.from ? dayBefore(f.from) : '' });
+  const openTb = trialBalance(opening).rows.find((r) => r.code === code);
+  const entries = deriveJournal(bId(req), { from: f.from, to: f.to });
+  const lines = [];
+  for (const e of entries) {
+    for (const l of e.lines) {
+      if (l.account !== code) continue;
+      lines.push({ entryId: e.id, date: e.date, narration: e.narration, source: e.source, debit: l.debit, credit: l.credit });
+    }
+  }
+  let bal = openTb ? round2(openTb.balance) : 0;
+  const withRunning = lines.map((l) => { bal = round2(bal + round2(l.debit) - round2(l.credit)); return { ...l, balance: bal }; });
+  res.json({ code, opening: openTb ? round2(openTb.balance) : 0, lines: withRunning, closing: bal });
+}));
+
+app.get('/api/ledger/trial-balance', requireAuth, asyncRoute(async (req, res) => {
+  const f = journalQuery(req);
+  const all = deriveJournal(bId(req), { from: f.from, to: f.to });
+  res.json(trialBalance(all));
+}));
+
+app.get('/api/ledger/journal.csv', requireAuth, asyncRoute(async (req, res) => {
+  const f = journalQuery(req);
+  const all = applyJournalFilters(deriveJournal(bId(req), { from: f.from, to: f.to }), f).slice(0, HISTORY_CAP);
+  const chart = new Map(chartFor(all).map((a) => [a.code, a.name]));
+  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const head = 'Date,Voucher,Narration,Account,Debit,Credit\n';
+  const body = all.flatMap((e) => e.lines.map((l) => [dayOf(e.date), e.source.toUpperCase(), e.narration, chart.get(l.account)?.name || l.account, l.debit || 0, l.credit || 0].map(esc).join(','))).join('\n');
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="shopdesk-journal.csv"');
+  res.send(head + body);
+}));
+
+app.get('/api/ledger/receivables-aging', requireAuth, asyncRoute(async (req, res) => {
+  res.json(receivableAging(bId(req), isoDate()));
 }));
 
 // ============================================================ errors

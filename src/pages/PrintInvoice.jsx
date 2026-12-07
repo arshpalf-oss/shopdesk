@@ -11,6 +11,7 @@ export default function PrintInvoice() {
   const navigate = useNavigate();
   const { money, currency } = useApp();
   const [searchParams] = useSearchParams();
+  const fmtParam = ['a4', 'thermal80', 'thermal58', 'pos'].includes(searchParams.get('fmt')) ? searchParams.get('fmt') : null;
   const bvMode = searchParams.get('bv') === '1';
   const [invoice, setInvoice] = useState(null);
   const [error, setError] = useState('');
@@ -25,7 +26,7 @@ export default function PrintInvoice() {
   const biz = invoice?.business || {};
   useEffect(() => {
     if (!invoice) return;
-    if (!format) setFormat(biz.bill_format || 'a4');
+    if (!format) setFormat(fmtParam || biz.bill_format || 'a4');
     if (!tpl) setTpl(biz.invoice_template || 'modern');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [invoice]);
@@ -164,6 +165,7 @@ export default function PrintInvoice() {
   const interstate = !!invoice.is_interstate;
   const date = new Date(String(invoice.date).replace(' ', 'T'));
   const fmt = (n, fd = 2) => money(n, fd);
+  const anyHsn = invoice.items.some((it) => it.hsn);
 
   return (
     <div className="print-shell">
@@ -247,13 +249,14 @@ export default function PrintInvoice() {
         {/* ============ items ============ */}
         <table className="inv-table">
           <thead>
-            <tr><th>#</th><th>Item</th><th className="num">Qty</th><th className="num">Rate</th><th className="num">Disc</th><th className="num">GST</th><th className="num">Amount</th></tr>
+            <tr><th>#</th><th>Item</th>{anyHsn && <th>HSN</th>}<th className="num">Qty</th><th className="num">Rate</th><th className="num">Disc</th><th className="num">GST</th><th className="num">Amount</th></tr>
           </thead>
           <tbody>
             {invoice.items.map((it, i) => (
               <tr key={it.id}>
                 <td>{i + 1}</td>
                 <td>{it.name}</td>
+                {anyHsn && <td className="mono" style={{ fontSize: 10 }}>{it.hsn || '—'}</td>}
                 <td className="num">{it.qty}</td>
                 <td className="num">{fmt(it.price)}</td>
                 <td className="num">{it.discount > 0 ? `${it.discount}%` : '—'}</td>
@@ -345,7 +348,7 @@ const ReceiptRows = ({ invoice, fmt }) => (
   <>
     {invoice.items.map((it) => (
       <div className="r-item" key={it.id}>
-        <div className="r-item-name">{it.name}{it.is_free ? '  (FREE)' : ''}</div>
+        <div className="r-item-name">{it.name}{it.is_free ? '  (FREE)' : ''}{it.hsn ? <span className="r-item-hsn"> HSN {it.hsn}</span> : null}</div>
         <div className="r-item-line">
           <span>{it.qty} × {fmt(it.price)}{it.tax_rate > 0 ? ` · ${it.tax_rate}% GST` : ''}</span>
           <b>{fmt(it.line_total)}</b>

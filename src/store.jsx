@@ -17,6 +17,7 @@ export const APPEARANCE_DEFAULTS = {
   textScale: 'md',        // sm | md | lg
   blur: true,             // backdrop blur behind popups/drawers/palette
   celebrate: true,        // confetti burst on a completed sale
+  autoprint: false,       // jump straight to the print view when a sale completes
 };
 
 function loadAppearance() {

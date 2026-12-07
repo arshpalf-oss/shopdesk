@@ -104,6 +104,31 @@ export const HELP_SECTIONS = [
     tip: 'The CSV export is UTF-8 with GST columns — open in Excel, not a text editor.',
   },
   {
+    id: 'ledger', page: '/ledger', title: 'Ledger & Books — Dr/Cr from every transaction', minutes: 3,
+    intro: 'Full double-entry books, derived live from your operations. No separate Tally needed for day-to-day.',
+    steps: [
+      'Sidebar → Ledger & Books (Money section). Pick a date range — Today/7/30/90/FY or exact dates.',
+      'Journal tab lists every voucher: sales (Dr Debtors / Cr Sales + Output GST), receipts (Dr Cash/UPI / Cr Debtors), purchases (Dr Purchases + Input GST / Cr Creditors, and the part you paid at billing), expenses, stock write-offs.',
+      'Filters: type (sale/receipt/purchase/expense…), any account, min/max amount, and free-text search — customer names, bill numbers, product names all match.',
+      'Ledger account tab: pick Debtors / Creditors / Cash / any account — opening balance, every posting, running balance, closing (Dr or Cr).',
+      'Trial balance tab: every account with total Dr and Cr — it must equal. Green badge = balanced books.',
+      'Export journal CSV for your CA. Books re-derive instantly if you delete a bill — nothing is cached.',
+    ],
+    tip: 'Debtors (what udhaar customers owe you) and Creditors (what you owe suppliers) are the two accounts your CA asks for first.',
+  },
+  {
+    id: 'hsn', page: '/products', title: 'HSN / SAC codes — GST-ready products', minutes: 2,
+    intro: 'HSN codes on every item, snapshot onto every bill, and an HSN-wise GST summary for GSTR-1.',
+    steps: [
+      'Products → Edit → “HSN / SAC code (4–8 digits)” — e.g. 1006 for rice, 0402 for milk. 4/6/8 digits only; left blank is allowed for small dealers.',
+      'The HSN is snapped onto the bill item at sale time — old bills keep their HSN even if you fix the product later.',
+      'Bills print the HSN: A4 GST invoice gains an HSN column; thermal receipts show a small “HSN” line under the item.',
+      'Reports & GST → HSN / SAC-wise summary — taxable value, CGST/SGST/IGST per HSN for the range. This is GSTR-1 Table 12.',
+      'Rules (Notification 78/2020-Central Tax): turnover ≤ ₹5 crore ⇒ min 4 digits on B2B invoices and Table 12; turnover > ₹5 crore ⇒ min 6 digits everywhere, B2B and B2C. B2C for small dealers may stay blank — everything else needs the code. Phase-3 GSTR-1 wants the HSN chosen from the portal dropdown, split B2B/B2C.',
+    ],
+    tip: '“(no HSN)” bucket in the report means a product is missing its code — set it in Products → Edit and the bucket empties itself.',
+  },
+  {
     id: 'bv', page: '/settings', title: 'BV — Business Value (direct selling)', minutes: 2,
     intro: 'Two bills per sale — ₹ tax invoice and a BV statement — for MLM-style reward plans.',
     steps: [

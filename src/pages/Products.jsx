@@ -10,7 +10,7 @@ import { useToast, Modal, EmptyState, StockPill, TableSkeleton } from '../compon
 import { formatDate } from '../api.js';
 
 const TAX_RATES = [0, 5, 12, 18, 28];
-const blankProduct = { sku: '', barcode: '', name: '', category_id: '', unit: 'pcs', price: '', cost: '', tax_rate: 5, stock: '', reorder_level: 10, favorite: false, bv: '', track_batches: false };
+const blankProduct = { sku: '', barcode: '', name: '', category_id: '', unit: 'pcs', price: '', cost: '', tax_rate: 5, stock: '', reorder_level: 10, favorite: false, bv: '', track_batches: false, hsn: '' };
 
 export default function Products() {
   const { money, user, business } = useApp();
@@ -65,7 +65,7 @@ export default function Products() {
   }, [searchParams]);
 
   const openNew = () => { setForm({ ...blankProduct, sku: `SD-${String(Math.floor(Math.random() * 900) + 61).padStart(3, '0')}` }); setEditing('new'); };
-  const openEdit = (p) => { setForm({ ...p, bv: p.bv ?? '', category_id: p.category_id ?? '', favorite: !!p.favorite, track_batches: !!p.track_batches }); setEditing(p); };
+  const openEdit = (p) => { setForm({ ...p, bv: p.bv ?? '', category_id: p.category_id ?? '', favorite: !!p.favorite, track_batches: !!p.track_batches, hsn: p.hsn ?? '' }); setEditing(p); };
 
   const saveProduct = async (e) => {
     e.preventDefault();
@@ -80,6 +80,7 @@ export default function Products() {
       tax_rate: Number(form.tax_rate),
       bv: form.bv === '' || form.bv == null ? 0 : Number(form.bv) || 0,
       barcode: String(form.barcode || '').trim(),
+      hsn: String(form.hsn || '').trim(),
     };
     try {
       if (editing === 'new') {
@@ -269,6 +270,8 @@ export default function Products() {
               <button type="button" className="icon-btn" style={{ border: '1px solid var(--line-strong)', height: 41 }} title="Generate random barcode" aria-label="Generate barcode"
                 onClick={() => setForm({ ...form, barcode: String(Math.floor(8900000000000 + Math.random() * 89999999999)) })}><Dices size={17} /></button>
             </div></div>
+          <div className="field"><label htmlFor="p-hsn">HSN / SAC code <span style={{ color: 'var(--muted-2)', fontWeight: 400 }}>(4–8 digits)</span></label>
+            <input id="p-hsn" className="input mono" inputMode="numeric" maxLength={8} value={form.hsn || ''} onChange={(e) => setForm({ ...form, hsn: e.target.value.replace(/\D/g, '').slice(0, 8) })} placeholder="e.g. 1006 for rice · 0402 milk" /></div>
           <div className="field"><label htmlFor="p-cat">Category</label>
             <select id="p-cat" className="input" value={form.category_id} onChange={(e) => setForm({ ...form, category_id: e.target.value })}>
               <option value="">Uncategorised</option>

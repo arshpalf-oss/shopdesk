@@ -14,6 +14,7 @@ import Customers from './pages/Customers.jsx';
 import Suppliers from './pages/Suppliers.jsx';
 import Expenses from './pages/Expenses.jsx';
 import Reports from './pages/Reports.jsx';
+import Ledger from './pages/Ledger.jsx';
 import Settings from './pages/Settings.jsx';
 import Offers from './pages/Offers.jsx';
 import Help from './pages/Help.jsx';
@@ -58,6 +59,7 @@ export default function App() {
                 <Route path="/suppliers" element={<Suppliers />} />
                 <Route path="/expenses" element={<Expenses />} />
                 <Route path="/reports" element={<Reports />} />
+                <Route path="/ledger" element={<Ledger />} />
                 <Route path="/settings" element={<Settings />} />
               </Route>
               <Route path="/invoice/:id/print" element={<PrintInvoice />} />

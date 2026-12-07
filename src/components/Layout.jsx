@@ -5,13 +5,14 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   LayoutDashboard, Zap, ReceiptText, Package, Truck, Users, Factory, Wallet, BarChart3, BadgePercent,
   Settings as SettingsIcon, Search, PanelLeftClose, PanelLeftOpen, LogOut, Menu, X,
-  Volume2, VolumeX, ClipboardCheck, Keyboard, Download, GraduationCap,
+  Volume2, VolumeX, ClipboardCheck, Keyboard, Download, GraduationCap, BookOpenCheck,
 } from 'lucide-react';
 import { useApp } from '../store.jsx';
 import { api } from '../api.js';
 import CommandPalette, { useCommandPalette } from './CommandPalette.jsx';
 import ShiftClose from './ShiftClose.jsx';
 import AiAssistant from './AiAssistant.jsx';
+import ErrorBoundary from './ErrorBoundary.jsx';
 import ShortcutHelp from './ShortcutHelp.jsx';
 
 const NAV = [
@@ -32,6 +33,7 @@ const NAV = [
   { section: 'Money', items: [
     { to: '/expenses', label: 'Expenses', icon: Wallet },
     { to: '/reports', label: 'Reports & GST', icon: BarChart3 },
+    { to: '/ledger', label: 'Ledger & Books', icon: BookOpenCheck },
   ]},
   { section: 'Manage', items: [
     { to: '/settings', label: 'Settings', icon: SettingsIcon },
@@ -40,7 +42,7 @@ const NAV = [
 ];
 
 // Alt+digit jump order — mirrors the sidebar top-to-bottom
-const ALT_JUMP = ['/', '/billing', '/invoices', '/products', '/purchases', '/customers', '/suppliers', '/expenses', '/reports', '/settings'];
+const ALT_JUMP = ['/', '/billing', '/invoices', '/products', '/purchases', '/customers', '/suppliers', '/expenses', '/reports', '/ledger', '/settings'];
 
 function LiveClock() {
   const [now, setNow] = useState(new Date());
@@ -259,7 +261,9 @@ export default function Layout() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
               transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}>
-              <Outlet />
+              <ErrorBoundary resetKey={location.pathname}>
+                <Outlet />
+              </ErrorBoundary>
             </motion.div>
           </AnimatePresence>
         </main>

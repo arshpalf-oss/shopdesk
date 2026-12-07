@@ -1020,3 +1020,7 @@ html[data-scale="lg"] { zoom: 1.09; }
   .invoice-sheet.tpl-ivory, .invoice-sheet.tpl-ledger { box-shadow: none; }
   .r-cut, .print-seg, .print-seg-tpl { display: none !important; }
 }
+
+.r-item-hsn { font-size: 7.5px; opacity: .65; letter-spacing: .06em; }
+
+.chip-row .chip { display: inline-flex; align-items: center; gap: 6px; }
