@@ -1,7 +1,7 @@
 // shopdesk — reports & GST (accountant-ready)
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  BarChart3, Download, IndianRupee, ReceiptText, ShoppingBag, Gauge, Landmark, TrendingUp, Flame, Wallet, PiggyBank, CalendarDays, Gift,
+  BarChart3, Download, IndianRupee, ReceiptText, ShoppingBag, Gauge, Landmark, TrendingUp, Flame, Wallet, PiggyBank, CalendarDays, Gift, CalendarClock, Trash2,
 } from 'lucide-react';
 import { api, PAY_METHOD_LABEL } from '../api.js';
 import { useApp } from '../store.jsx';
@@ -29,6 +29,8 @@ export default function Reports() {
   const [to, setTo] = useState(iso(new Date()));
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [expiry, setExpiry] = useState(null);
+  const [expiryDays, setExpiryDays] = useState(60);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -38,6 +40,19 @@ export default function Reports() {
       .finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [from, to]);
+
+  useEffect(() => {
+    api(`/batches/expiring?days=${expiryDays}`).then(setExpiry).catch(() => setExpiry([]));
+  }, [expiryDays]);
+
+  const writeOff = (b) => {
+    api(`/products/${b.product_id}/adjust-stock`, {
+      method: 'POST',
+      body: { delta: -Math.abs(b.qty), reason: `Expired — ${b.batch_no} written off`, batch_id: b.id },
+    })
+      .then(() => { toast.success('Expired stock written off', `${b.product_name} · ${b.qty} units of ${b.batch_no}`); setExpiry((prev) => (prev || []).filter((x) => x.id !== b.id)); })
+      .catch((err) => toast.error('Write-off failed', err.message));
+  };
 
   useEffect(() => { load(); }, [load]);
 
@@ -136,6 +151,34 @@ export default function Reports() {
               <div className="card-title"><span>Top products by revenue</span><small>in range</small></div>
               {data.topProducts.length ? <BarList items={data.topProducts} valueKey="revenue" formatValue={(v) => money(v, 0)} color="linear-gradient(90deg,#a78bfa,#6ea8fe)" /> : <p style={{ color: 'var(--muted)', fontSize: 12 }}>No items sold.</p>}
             </div>
+          </div>
+
+          {/* ---------- expiry watch ---------- */}
+          <div className="card card-pad section-gap">
+            <div className="card-title">
+              <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}><CalendarClock size={16} color="var(--amber)" /> Expiry watch — batch-tracked stock</span>
+              <span style={{ display: 'flex', gap: 6 }}>{[30, 60, 90].map((d) => <button key={d} className={`chip${expiryDays === d ? ' active' : ''}`} style={{ fontSize: 10, padding: '4px 10px' }} onClick={() => setExpiryDays(d)}>{d} days</button>)}</span>
+            </div>
+            {expiry === null ? <p style={{ color: 'var(--muted)', fontSize: 12 }}>Checking batches…</p>
+              : expiry.length === 0 ? <p style={{ color: 'var(--muted)', fontSize: 12.5, padding: '6px 2px' }}>Nothing expires in the next {expiryDays} days. Batch-tracked products get their expiry monitored automatically.</p>
+              : (
+                <div className="table-wrap">
+                  <table className="data">
+                    <thead><tr><th>Product</th><th>Batch</th><th>Expiry</th><th className="num">Left</th><th></th></tr></thead>
+                    <tbody>
+                      {expiry.map((b) => (
+                        <tr key={b.id} style={b.expired ? { background: 'rgba(251,111,146,.06)' } : undefined}>
+                          <td>{b.product_name}<div className="cell-sub">{b.expired ? 'EXPIRED — cannot be sold' : `${b.days_left} days left`}</div></td>
+                          <td className="mono" style={{ fontSize: 11 }}>{b.batch_no}</td>
+                          <td className="mono" style={{ fontSize: 11, color: b.expired ? 'var(--rose)' : 'var(--amber)' }}>{b.exp_date}</td>
+                          <td className="num mono">{b.qty}</td>
+                          <td>{b.expired && <button className="btn btn-ghost btn-sm" style={{ color: 'var(--rose)', borderColor: 'rgba(251,111,146,.4)' }} onClick={() => writeOff(b)}><Trash2 size={12} /> Write off</button>}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
           </div>
 
           {/* ---------- GST summary ---------- */}

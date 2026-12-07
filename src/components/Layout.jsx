@@ -5,12 +5,13 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   LayoutDashboard, Zap, ReceiptText, Package, Truck, Users, Factory, Wallet, BarChart3, BadgePercent,
   Settings as SettingsIcon, Search, PanelLeftClose, PanelLeftOpen, LogOut, Menu, X,
-  Volume2, VolumeX, ClipboardCheck, Keyboard, Download,
+  Volume2, VolumeX, ClipboardCheck, Keyboard, Download, GraduationCap,
 } from 'lucide-react';
 import { useApp } from '../store.jsx';
 import { api } from '../api.js';
 import CommandPalette, { useCommandPalette } from './CommandPalette.jsx';
 import ShiftClose from './ShiftClose.jsx';
+import AiAssistant from './AiAssistant.jsx';
 import ShortcutHelp from './ShortcutHelp.jsx';
 
 const NAV = [
@@ -34,6 +35,7 @@ const NAV = [
   ]},
   { section: 'Manage', items: [
     { to: '/settings', label: 'Settings', icon: SettingsIcon },
+    { to: '/help', label: 'Help & Tutorials', icon: GraduationCap },
   ]},
 ];
 
@@ -256,6 +258,7 @@ export default function Layout() {
       </div>
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onShiftClose={() => setShiftOpen(true)} />
+      <AiAssistant />
       <ShiftClose open={shiftOpen} onClose={() => setShiftOpen(false)} />
       <ShortcutHelp open={helpOpen} onClose={() => setHelpOpen(false)} />
     </div>

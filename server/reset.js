@@ -4,6 +4,7 @@ import { db } from './db.js';
 
 const WORKSPACE_TABLES = [
   'payments',
+  'batches',
   'invoice_items',
   'invoices',
   'bv_bill_items',

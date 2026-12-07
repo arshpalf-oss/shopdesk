@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  Banknote, TrendingUp, HandCoins, TriangleAlert, Zap, Plus, Truck, Wallet, ChevronRight,
+  Banknote, TrendingUp, HandCoins, TriangleAlert, Zap, Plus, Truck, Wallet, ChevronRight, CalendarClock,
   ArrowRight, Flame, PackageCheck, Percent, ArrowUpRight, ArrowDownRight,
 } from 'lucide-react';
 import { api } from '../api.js';
@@ -101,6 +101,12 @@ export default function Dashboard() {
           deltaLabel="tap to restock"
           iconColor="#fb6f92" iconBg="rgba(251,111,146,.13)" glow="rgba(251,111,146,.32)" delay={0.18}
           onClick={() => navigate('/products?stock=low')} />
+        {(data.expiringSoon?.batches > 0 || data.expiredBatches?.batches > 0) && (
+          <KpiCard label="Expiring ≤30d" icon={CalendarClock} value={data.expiringSoon?.batches || 0} format={(v) => String(Math.round(v))}
+            deltaLabel={data.expiredBatches?.batches > 0 ? `${data.expiredBatches.batches} already EXPIRED — write off` : `${data.expiringSoon?.units || 0} units in batches`}
+            iconColor="#ffc24b" iconBg="rgba(255,194,75,.13)" glow="rgba(255,194,75,.32)" delay={0.22}
+            onClick={() => navigate('/reports')} />
+        )}
       </div>
 
       {/* ---------- live ticker ---------- */}

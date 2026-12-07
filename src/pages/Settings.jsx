@@ -2,7 +2,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Store, ReceiptText, ShieldCheck, Save, Download, Upload, Lock, KeyRound, UserRound, Building2, TriangleAlert, Trash2, BadgeCheck,
-  Monitor, Moon, Sun, Sparkles, Volume2, VolumeX, RotateCw, Wand2,
+  Monitor, Moon, Sun, Sparkles, Volume2, VolumeX, RotateCw, Wand2, ScrollText,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { CURRENCIES } from '../api.js';
@@ -17,6 +17,12 @@ export default function Settings() {
   const [form, setForm] = useState(null);
   const [savingBiz, setSavingBiz] = useState(false);
   const [dirty, setDirty] = useState(false);
+
+  // AI assistant settings
+  const [aiForm, setAiForm] = useState({ enabled: false, base_url: 'https://api.openai.com/v1', model: 'gpt-4o-mini', api_key: '', has_key: false });
+  const [aiSaving, setAiSaving] = useState(false);
+  // audit trail (admin)
+  const [audit, setAudit] = useState(null);
 
   // account section
   const [displayName, setDisplayName] = useState(user?.name || '');
@@ -45,6 +51,27 @@ export default function Settings() {
     if (business && !dirty) setForm({ ...business });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [business]);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    api('/ai/settings').then((d) => setAiForm({ ...d, api_key: '' })).catch(() => {});
+    api('/audit?limit=60').then(setAudit).catch(() => setAudit([]));
+  }, [isAdmin]);
+
+  const saveAi = async (e) => {
+    e.preventDefault();
+    setAiSaving(true);
+    try {
+      const d = await api('/ai/settings', { method: 'PUT', body: { enabled: aiForm.enabled, base_url: aiForm.base_url, model: aiForm.model, api_key: aiForm.api_key } });
+      setAiForm({ ...d, api_key: '' });
+      toast.success('AI assistant saved', d.enabled ? `Live — ${d.model}. Press Alt+A anywhere.` : 'Disabled — nothing calls the provider now.');
+      play('success');
+    } catch (err) {
+      toast.error('Couldn’t save AI settings', err.message);
+    } finally {
+      setAiSaving(false);
+    }
+  };
 
   const set = (key, value) => { setForm((f) => ({ ...f, [key]: value })); setDirty(true); };
 
@@ -421,6 +448,61 @@ export default function Settings() {
           <p style={{ color: 'var(--muted)', fontSize: 11.5, marginTop: 0 }}>Wipe every bill, product, customer, purchase and expense in <b>this workspace</b> — a clean slate for a new season. Your sign-in and business profile are kept.</p>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button className="btn btn-danger btn-sm" disabled={!isAdmin} onClick={() => setConfirmAction('clear')}><Trash2 size={13} /> Clear all data</button>
+          </div>
+        </div>
+      </div>
+
+      {/* ============ AI assistant + audit trail ============ */}
+      <div className="grid-dashboard-2" style={{ marginTop: 14 }}>
+        {/* AI assistant */}
+        <div className="card card-pad" style={{ alignSelf: 'start', borderColor: 'rgba(167,139,250,.3)' }}>
+          <div className="card-title"><span style={{ display: 'flex', alignItems: 'center', gap: 10 }}><Sparkles size={17} color="var(--violet)" /> shopdesk AI — talk to your shop</span><small>bring your own key</small></div>
+          <p style={{ color: 'var(--muted)', fontSize: 12, lineHeight: 1.65, marginTop: 0 }}>
+            Ask <b>“what did I sell today?”</b>, <b>“make a bill for Anita: 2 soap 1 tea”</b>, <b>“what expires this month?”</b> — or dictate by voice.
+            shopdesk AI drafts the work and <b>waits for your Approve on every step</b>. Reads run on this machine; your key only ever talks to your provider.
+          </p>
+          <form onSubmit={saveAi}>
+            <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 12px', borderRadius: 'var(--radius-sm)', border: `1px solid ${aiForm.enabled ? 'rgba(167,139,250,.4)' : 'var(--line)'}`, background: aiForm.enabled ? 'rgba(167,139,250,.08)' : 'var(--panel)', cursor: 'pointer', marginBottom: 10 }}>
+              <span style={{ fontSize: 12.5, fontWeight: 600 }}>Enable shopdesk AI</span>
+              <button type="button" role="switch" aria-checked={aiForm.enabled} aria-label="Enable AI assistant" className={`toggle${aiForm.enabled ? ' on' : ''}`}
+                style={aiForm.enabled ? { background: 'rgba(167,139,250,.3)', borderColor: 'rgba(167,139,250,.6)' } : undefined}
+                onClick={() => setAiForm((f) => ({ ...f, enabled: !f.enabled }))}>
+                <span className="knob" style={aiForm.enabled ? { transform: 'translateX(20px)', background: 'var(--violet)' } : undefined} />
+              </button>
+            </label>
+            <div className="form-grid">
+              <div className="field span-2"><label htmlFor="ai-url">API base URL (OpenAI-compatible)</label>
+                <input id="ai-url" className="input mono" value={aiForm.base_url} onChange={(e) => setAiForm((f) => ({ ...f, base_url: e.target.value }))} placeholder="https://api.openai.com/v1" /></div>
+              <div className="field"><label htmlFor="ai-model">Model</label>
+                <input id="ai-model" className="input mono" value={aiForm.model} onChange={(e) => setAiForm((f) => ({ ...f, model: e.target.value }))} placeholder="gpt-4o-mini" /></div>
+              <div className="field"><label htmlFor="ai-key">API key {aiForm.has_key && <span style={{ color: 'var(--teal)' }}>· saved</span>}</label>
+                <input id="ai-key" type="password" className="input mono" autoComplete="new-password" value={aiForm.api_key} onChange={(e) => setAiForm((f) => ({ ...f, api_key: e.target.value }))} placeholder={aiForm.has_key ? '•••••••• saved — type to replace' : 'sk-… or leave blank for local models'} /></div>
+            </div>
+            <p style={{ fontSize: 10.5, color: 'var(--muted-2)', margin: '8px 2px 10px', lineHeight: 1.6 }}>
+              Works with OpenAI, OpenRouter, Groq, or a local Ollama (<b>http://localhost:11434/v1</b>, key can be anything). Key is stored only in your local database — never sent anywhere except your provider. Alt+A opens the assistant anywhere in the app.
+            </p>
+            <button type="submit" className="btn btn-primary" disabled={aiSaving}>{aiSaving ? <span className="spinner" /> : 'Save AI settings'}</button>
+          </form>
+        </div>
+
+        {/* Audit trail */}
+        <div className="card card-pad" style={{ alignSelf: 'start' }}>
+          <div className="card-title"><span style={{ display: 'flex', alignItems: 'center', gap: 10 }}><ScrollText size={17} color="var(--amber)" /> Audit trail</span><small>who changed what · append-only</small></div>
+          <div style={{ maxHeight: 330, overflowY: 'auto' }} className="scroll-thin">
+            {audit === null ? <p style={{ color: 'var(--muted)', fontSize: 12 }}>Loading…</p>
+              : audit.length === 0 ? <p style={{ color: 'var(--muted)', fontSize: 12 }}>Nothing logged yet — price edits, deletions and settings changes will appear here.</p>
+              : audit.map((a) => (
+                <div key={a.id} className="low-stock-row" style={{ borderColor: 'transparent' }}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: 11.5, fontWeight: 650 }}><span className="mono" style={{ color: 'var(--amber)', marginRight: 6 }}>{a.action}</span>{a.entity}</div>
+                    <div className="low-stock-meta">{a.detail}</div>
+                  </div>
+                  <div style={{ textAlign: 'right', flex: 'none' }}>
+                    <div className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>{new Date(String(a.created_at).replace(' ', 'T')).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</div>
+                    <div style={{ fontSize: 9.5, color: 'var(--muted-2)' }}>{a.user_name}</div>
+                  </div>
+                </div>
+              ))}
           </div>
         </div>
       </div>

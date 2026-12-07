@@ -16,6 +16,7 @@ import Expenses from './pages/Expenses.jsx';
 import Reports from './pages/Reports.jsx';
 import Settings from './pages/Settings.jsx';
 import Offers from './pages/Offers.jsx';
+import Help from './pages/Help.jsx';
 import PrintInvoice from './pages/PrintInvoice.jsx';
 
 function FullScreenLoader() {
@@ -49,6 +50,7 @@ export default function App() {
                 <Route path="/" element={<Dashboard />} />
                 <Route path="/billing" element={<Billing />} />
                 <Route path="/offers" element={<Offers />} />
+                <Route path="/help" element={<Help />} />
                 <Route path="/invoices" element={<Invoices />} />
                 <Route path="/products" element={<Products />} />
                 <Route path="/purchases" element={<Purchases />} />
