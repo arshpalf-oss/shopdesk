@@ -1,5 +1,6 @@
 // shopdesk — command palette (⌘K / Ctrl+K)
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -136,7 +137,7 @@ export default function CommandPalette({ open, onClose, onShiftClose }) {
   }
   let flatIndex = -1;
 
-  return (
+  return createPortal(
     <AnimatePresence>
       {open && (
         <motion.div className="palette-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={onClose}>
@@ -186,6 +187,7 @@ export default function CommandPalette({ open, onClose, onShiftClose }) {
           </motion.div>
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }

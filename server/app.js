@@ -1238,7 +1238,7 @@ const TABLE_COLUMNS = {
 };
 const BOOL_COLUMNS = new Set(['favorite', 'is_interstate', 'tax_inclusive', 'bv_enabled', 'active', 'is_free', 'track_batches']);
 const NUMERIC_COLUMNS = new Set(['price', 'cost', 'tax_rate', 'stock', 'reorder_level', 'qty', 'discount', 'amount', 'delta', 'subtotal', 'taxable', 'tax_amount', 'line_total', 'grand_total', 'paid', 'tax_total', 'cgst', 'sgst', 'igst', 'value', 'default_tax', 'bv', 'bv_total', 'offer_discount', 'cond_value', 'reward_percent', 'reward_amount', 'line_bv', 'total_bv']);
-const BUSINESS_RESTORE_COLUMNS = ['name', 'owner_name', 'email', 'phone', 'address', 'city', 'state', 'pincode', 'gstin', 'invoice_prefix', 'purchase_prefix', 'upi_id', 'currency', 'tax_inclusive', 'default_tax', 'footer_note', 'terms', 'plan', 'trial_ends_at', 'bv_enabled'];
+const BUSINESS_RESTORE_COLUMNS = ['name', 'owner_name', 'email', 'phone', 'address', 'city', 'state', 'pincode', 'gstin', 'invoice_prefix', 'purchase_prefix', 'upi_id', 'currency', 'tax_inclusive', 'default_tax', 'footer_note', 'terms', 'plan', 'trial_ends_at', 'bv_enabled', 'bill_format', 'invoice_template', 'bill_logo', 'bill_qr', 'bill_words'];
 const ID_DOMAINS = ['categories', 'products', 'batches', 'customers', 'suppliers', 'invoices', 'purchases', 'offers', 'bv_bills'];
 const FK_REWRITE = [
   ['products', 'category_id', 'categories'],
@@ -1284,19 +1284,26 @@ const settingsSchema = z.object({
   footer_note: z.string().trim().max(300).optional().default(''),
   terms: z.string().trim().max(300).optional().default(''),
   bv_enabled: z.boolean().optional().default(false),
+  bill_format: z.enum(['a4', 'thermal80', 'thermal58', 'pos']).optional().default('a4'),
+  invoice_template: z.enum(['modern', 'ivory', 'ledger']).optional().default('modern'),
+  bill_logo: z.boolean().optional().default(true),
+  bill_qr: z.boolean().optional().default(true),
+  bill_words: z.boolean().optional().default(true),
 });
 
 app.put('/api/settings', requireAdmin, asyncRoute(async (req, res) => {
   const parsed = settingsSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues?.[0]?.message || 'Check the settings.' });
   const d = parsed.data;
-  const prev = db.prepare('SELECT name, upi_id, currency, bv_enabled FROM businesses WHERE id = ?').get(bId(req));
-  db.prepare(`UPDATE businesses SET name=?, owner_name=?, email=?, phone=?, address=?, city=?, state=?, pincode=?, gstin=?, invoice_prefix=?, purchase_prefix=?, upi_id=?, currency=?, footer_note=?, terms=?, bv_enabled=? WHERE id = ?`)
-    .run(d.name, d.owner_name, d.email, d.phone, d.address, d.city, d.state, d.pincode, d.gstin.toUpperCase(), d.invoice_prefix.toUpperCase(), d.purchase_prefix.toUpperCase(), d.upi_id, d.currency, d.footer_note, d.terms, d.bv_enabled ? 1 : 0, bId(req));
+  const prev = db.prepare('SELECT name, upi_id, currency, bv_enabled, bill_format, invoice_template FROM businesses WHERE id = ?').get(bId(req));
+  db.prepare(`UPDATE businesses SET name=?, owner_name=?, email=?, phone=?, address=?, city=?, state=?, pincode=?, gstin=?, invoice_prefix=?, purchase_prefix=?, upi_id=?, currency=?, footer_note=?, terms=?, bv_enabled=?, bill_format=?, invoice_template=?, bill_logo=?, bill_qr=?, bill_words=? WHERE id = ?`)
+    .run(d.name, d.owner_name, d.email, d.phone, d.address, d.city, d.state, d.pincode, d.gstin.toUpperCase(), d.invoice_prefix.toUpperCase(), d.purchase_prefix.toUpperCase(), d.upi_id, d.currency, d.footer_note, d.terms, d.bv_enabled ? 1 : 0, d.bill_format, d.invoice_template, d.bill_logo ? 1 : 0, d.bill_qr ? 1 : 0, d.bill_words ? 1 : 0, bId(req));
   const notes = [];
   if (prev?.upi_id !== d.upi_id) notes.push('UPI ID changed');
   if (!!prev?.bv_enabled !== !!d.bv_enabled) notes.push(d.bv_enabled ? 'BV enabled' : 'BV disabled');
   if (prev?.currency !== d.currency) notes.push(`currency ${prev?.currency}→${d.currency}`);
+  if (prev?.bill_format !== d.bill_format) notes.push(`bill format → ${d.bill_format}`);
+  if (prev?.invoice_template !== d.invoice_template) notes.push(`invoice template → ${d.invoice_template}`);
   audit(req, 'settings.update', 'business', notes.join(' · ') || 'profile saved');
   res.json(ser(db.prepare('SELECT * FROM businesses WHERE id = ?').get(bId(req))));
 }));
@@ -1382,6 +1389,9 @@ app.post('/api/restore', requireAdmin, asyncRoute(async (req, res) => {
       if (bizUpdate.invoice_prefix) bizUpdate.invoice_prefix = String(bizUpdate.invoice_prefix).toUpperCase();
       if (bizUpdate.purchase_prefix) bizUpdate.purchase_prefix = String(bizUpdate.purchase_prefix).toUpperCase();
       if (bizUpdate.tax_inclusive != null) bizUpdate.tax_inclusive = bizUpdate.tax_inclusive ? 1 : 0;
+      for (const flag of ['bill_logo', 'bill_qr', 'bill_words']) if (bizUpdate[flag] != null) bizUpdate[flag] = bizUpdate[flag] ? 1 : 0;
+      if (bizUpdate.bill_format && !['a4', 'thermal80', 'thermal58', 'pos'].includes(bizUpdate.bill_format)) delete bizUpdate.bill_format;
+      if (bizUpdate.invoice_template && !['modern', 'ivory', 'ledger'].includes(bizUpdate.invoice_template)) delete bizUpdate.invoice_template;
       if (Object.keys(bizUpdate).length) {
         const cols = Object.keys(bizUpdate);
         db.prepare(`UPDATE businesses SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).run(...cols.map((c) => bizUpdate[c]), id);

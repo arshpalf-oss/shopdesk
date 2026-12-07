@@ -172,7 +172,7 @@ export default function Customers() {
       </div>
 
       {/* ================= detail drawer ================= */}
-      <AnimatePresence>
+      {createPortal(<AnimatePresence>
         {detail && (
           <>
             <motion.div className="drawer-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setDetail(null)} />
@@ -241,7 +241,7 @@ export default function Customers() {
             </motion.aside>
           </>
         )}
-      </AnimatePresence>
+      </AnimatePresence>, document.body)}
 
       {/* ================= add/edit modal ================= */}
       <Modal open={!!editing} onClose={() => setEditing(null)} title={editing === 'new' ? 'Add customer' : `Edit — ${editing?.name}`} sub="Their GSTIN prints on bills automatically."

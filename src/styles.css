@@ -918,3 +918,105 @@ html[data-scale="lg"] { zoom: 1.09; }
 [data-theme="light"] .ai-msg.user .ai-bubble { background: rgba(77,124,15,.13); }
 [data-theme="light"] .ai-input-row { background: #eceff8; }
 [data-theme="light"] .ai-step { background: rgba(124,58,237,.07); }
+
+/* popup backdrop blur — Settings → Appearance & feel → "Popup backdrop blur" */
+[data-backdrop="off"] .modal-backdrop,
+[data-backdrop="off"] .palette-backdrop,
+[data-backdrop="off"] .drawer-backdrop,
+[data-backdrop="off"] .backdrop-mobile { backdrop-filter: none !important; background: rgba(3, 6, 12, .78) !important; }
+[data-theme="light"][data-backdrop="off"] .modal-backdrop,
+[data-theme="light"][data-backdrop="off"] .palette-backdrop,
+[data-theme="light"][data-backdrop="off"] .drawer-backdrop,
+[data-theme="light"][data-backdrop="off"] .backdrop-mobile { background: rgba(15, 23, 42, .38) !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  .motion-route, .modal-panel, .drawer-panel, .palette { animation: none !important; transition: none !important; }
+}
+
+/* format / template pick tiles — Billing & print formats card */
+.pick-tile { display: flex; flex-direction: column; gap: 5px; align-items: flex-start; text-align: left; padding: 13px 14px; border-radius: var(--radius-sm, 12px); border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; transition: border-color .18s, background .18s, transform .18s, box-shadow .18s; }
+.pick-tile:hover:not(:disabled) { border-color: var(--line-strong); transform: translateY(-2px); }
+.pick-tile b { font-size: 12.5px; letter-spacing: .01em; }
+.pick-tile span { font-size: 10.5px; color: var(--muted); line-height: 1.5; }
+.pick-tile.active { border-color: rgb(var(--lime-rgb) / .55); background: rgb(var(--lime-rgb) / .08); box-shadow: 0 0 0 1px rgb(var(--lime-rgb) / .45) inset, 0 8px 26px rgb(var(--lime-rgb) / .12); }
+.pick-tile:disabled { opacity: .55; cursor: not-allowed; }
+
+/* ============================================================
+   print formats — A4 templates (modern | ivory | ledger) + receipts
+   ============================================================ */
+.print-seg { background: rgba(0,0,0,.06); border-radius: 12px; padding: 4px; gap: 2px; }
+.print-seg .seg-item { color: #333; border-radius: 9px; }
+.print-seg .seg-item.active { background: #fff; color: #111; box-shadow: 0 1px 4px rgba(0,0,0,.18); }
+.print-seg-tpl .seg-item { font-size: 11.5px; }
+
+/* ---------- A4: ivory minimal (serif, letterspaced, hairlines) ---------- */
+.invoice-sheet.tpl-ivory { background: #fdfcf8; font-family: Georgia, 'Times New Roman', serif; color: #1c1a17; border-radius: 0; box-shadow: 0 24px 70px rgba(60,55,45,.35); }
+.tpl-ivory .inv-biz-name { font-family: Georgia, serif; font-weight: 400; font-size: 30px; letter-spacing: .06em; text-transform: uppercase; border-bottom: 1px solid #1c1a17; padding-bottom: 10px; }
+.tpl-ivory .inv-tag { font-family: Georgia, serif; font-style: italic; letter-spacing: .28em; text-transform: uppercase; color: #6b675e; font-size: 10px; margin-top: 8px; }
+.tpl-ivory .inv-head { border-bottom: 3px double #1c1a17; padding-bottom: 16px; }
+.tpl-ivory .inv-meta b { font-family: Georgia, serif; font-size: 17px; letter-spacing: .04em; }
+.tpl-ivory .inv-meta > div > div:first-child, .tpl-ivory .inv-meta { color: #333; }
+.tpl-ivory .inv-bill-row { border-top: 1px solid #1c1a17; border-bottom: 1px solid #1c1a17; }
+.tpl-ivory .inv-table th { background: transparent; color: #1c1a17; text-transform: uppercase; letter-spacing: .18em; font-size: 8.5px; border-bottom: 1.5px solid #1c1a17; font-family: Georgia, serif; }
+.tpl-ivory .inv-table td { border-bottom: .75px solid #d8d4c8; }
+.tpl-ivory .inv-totals tr.grand td { background: #1c1a17; color: #fdfcf8; }
+.tpl-ivory .inv-words { color: #44423c; }
+.tpl-ivory .inv-sign .line { border-color: #1c1a17; }
+
+/* ---------- A4: ledger carbon (mono grid, heavy rules) ---------- */
+.invoice-sheet.tpl-ledger { background: #fffdf5; font-family: 'JetBrains Mono', 'Courier New', monospace; color: #141414; border-radius: 0; box-shadow: 0 24px 70px rgba(20,20,20,.4); border: 2.5px solid #141414; padding: 18px 20px; }
+.tpl-ledger .inv-biz-name { font-family: 'JetBrains Mono', monospace; font-weight: 800; font-size: 24px; letter-spacing: -0.02em; background: #141414; color: #fffdf5; display: inline-block; padding: 4px 12px; }
+.tpl-ledger .inv-tag { background: #141414; color: #fffdf5; display: inline-block; padding: 2px 10px; letter-spacing: .3em; font-size: 9px; margin-top: 6px; }
+.tpl-ledger .inv-head { border-bottom: 2.5px solid #141414; padding-bottom: 12px; }
+.tpl-ledger .inv-table { border: 2px solid #141414; }
+.tpl-ledger .inv-table th { background: #141414; color: #fffdf5; font-family: 'JetBrains Mono', monospace; letter-spacing: .12em; }
+.tpl-ledger .inv-table td { border: 1px solid #141414; }
+.tpl-ledger .inv-totals tr.grand td { background: #141414; color: #fffdf5; }
+.tpl-ledger .inv-words { border: 1.5px dashed #141414; padding: 8px 10px; }
+.tpl-ledger .inv-sign .line { border-color: #141414; border-top-width: 2px; }
+
+/* ---------- thermal receipts (58 / 80 mm) ---------- */
+.r-sheet { margin: 0 auto; background: #fff; color: #000; font-family: 'JetBrains Mono', 'Courier New', monospace; box-shadow: 0 20px 60px rgba(0,0,0,.45); border-radius: 4px; padding: 14px 12px 10px; }
+.r-80 { width: 80mm; max-width: 80mm; }
+.r-58 { width: 56mm; max-width: 56mm; font-size: 10px; padding: 10px 8px 8px; }
+.r-pos { width: 80mm; max-width: 80mm; padding: 14px 14px 10px; }
+.r-head { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.r-biz { font-weight: 800; font-size: 15px; letter-spacing: .04em; margin-top: 4px; text-transform: uppercase; }
+.r-58 .r-biz { font-size: 12px; }
+.r-addr { font-size: 9px; line-height: 1.45; color: #111; }
+.r-gstin { font-weight: 700; }
+.r-dash { border-top: 1.5px dashed #333; margin: 8px 0; }
+.r-meta { display: flex; flex-direction: column; gap: 2px; font-size: 9px; }
+.r-meta > div { display: flex; justify-content: space-between; gap: 10px; }
+.r-meta span { opacity: .7; text-transform: uppercase; letter-spacing: .08em; font-size: 8px; padding-top: 1px; }
+.r-meta-2col { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 10px; }
+.r-meta-2col > div { flex-direction: column; gap: 1px; }
+.r-item { margin: 5px 0; }
+.r-item-name { font-size: 10.5px; font-weight: 600; }
+.r-58 .r-item-name { font-size: 9px; }
+.r-item-line { display: flex; justify-content: space-between; gap: 8px; font-size: 9px; color: #222; }
+.r-totals { display: flex; flex-direction: column; gap: 2px; font-size: 9.5px; }
+.r-line { display: flex; justify-content: space-between; gap: 8px; }
+.r-grand { font-size: 14px; font-weight: 800; border-top: 1.5px solid #000; border-bottom: 1.5px solid #000; padding: 4px 0; margin-top: 4px; }
+.r-58 .r-grand { font-size: 11px; }
+.r-words { font-size: 8px; margin-top: 6px; opacity: .85; line-height: 1.5; }
+.r-qr { text-align: center; margin: 8px 0 2px; }
+.r-qr-cap { font-size: 8px; letter-spacing: .18em; margin-top: 3px; }
+.r-thanks { text-align: center; font-size: 9px; margin-top: 8px; font-style: italic; }
+.r-foot { display: flex; justify-content: space-between; gap: 8px; font-size: 7.5px; letter-spacing: .14em; margin-top: 8px; opacity: .7; }
+.r-cut { text-align: center; font-size: 9px; letter-spacing: .2em; margin-top: 8px; opacity: .55; }
+.r-pos-head { display: flex; gap: 10px; align-items: center; border-bottom: 2px solid #000; padding-bottom: 8px; }
+.r-pos-band { text-align: center; font-size: 10px; font-weight: 800; letter-spacing: .22em; background: #000; color: #fff; padding: 4px 6px; margin: 8px 0; }
+.r-pos-cols { display: flex; justify-content: space-between; font-size: 8px; letter-spacing: .2em; opacity: .7; text-transform: uppercase; }
+.r-pos-gst { border: 1.5px solid #000; padding: 6px 8px; font-size: 9px; margin-top: 8px; display: flex; flex-direction: column; gap: 2px; }
+.r-pos-gst > span { font-size: 8px; letter-spacing: .22em; font-weight: 800; }
+
+@media print {
+  @page receipt80 { size: 80mm auto; margin: 2.5mm; }
+  @page receipt58 { size: 58mm auto; margin: 2mm; }
+  .r-80 { page: receipt80; box-shadow: none; border-radius: 0; width: auto; max-width: none; }
+  .r-pos { page: receipt80; box-shadow: none; border-radius: 0; width: auto; max-width: none; }
+  .r-58 { page: receipt58; box-shadow: none; border-radius: 0; width: auto; max-width: none; }
+  .invoice-sheet.tpl-ivory, .invoice-sheet.tpl-ledger { box-shadow: none; }
+  .r-cut, .print-seg, .print-seg-tpl { display: none !important; }
+}

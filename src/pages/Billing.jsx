@@ -18,7 +18,7 @@ const newLineId = () => `l-${Date.now()}-${Math.random().toString(36).slice(2, 8
 const round2 = (n) => Math.round(n * 100) / 100;
 
 export default function Billing() {
-  const { business, money, play } = useApp();
+  const { business, money, play, appearance } = useApp();
   const toast = useToast();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -266,8 +266,8 @@ export default function Billing() {
       setSuccess(invoice);
       clearCart();
       loadProducts();
-      play('pay');
-      fireConfetti();
+      play('register');
+      if (appearance?.celebrate !== false) fireConfetti();
     } catch (err) {
       toast.error('Bill not saved', err.message);
     } finally {

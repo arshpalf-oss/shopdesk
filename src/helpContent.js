@@ -121,6 +121,7 @@ export const HELP_SECTIONS = [
     steps: [
       'Filter by status (paid/partial/unpaid) or search number/customer.',
       'Open a bill → print GST copy; if the bill carries BV, a “BV bill” button appears too.',
+      'Pick the format right on the print screen: A4 (Modern / Ivory / Ledger designs) · 80 mm · 58 mm thermal receipts · POS counter slip. Your Settings default decides what opens first.',
       'Record part-payments (udhaar settlements) right from the bill.',
       'Delete is permanent (admin only) — the audit log records who and when.',
     ],
@@ -131,7 +132,8 @@ export const HELP_SECTIONS = [
     intro: 'Business profile (GSTIN, prefixes, UPI, currency, BV), your account, and appearance.',
     steps: [
       'Business profile: name, GSTIN, invoice/purchase prefixes, UPI ID (powers counter QR), footer note, terms.',
-      'Appearance: theme (system/dark/light), accent colour, density, radius, glow, text size — live preview.',
+      'Billing & print formats: choose A4 GST invoice (Modern / Ivory / Ledger), thermal 80 mm / 58 mm receipts, or POS counter slip — plus shop logo, UPI QR and amount-in-words toggles.',
+      'Appearance: theme (system/dark/light), accent colour, density, radius, glow, text size, popup backdrop blur, celebration confetti — live preview.',
       'AI Assistant: toggle it, point it at any OpenAI-compatible API (OpenAI, OpenRouter, or a local Ollama), paste your key. The key never leaves this computer except to your provider.',
       'Audit trail (bottom of page, admin): who changed prices, deleted bills, or toggled BV — last 60 entries.',
       'Danger zone: clear all workspace data or download a full JSON backup — use both with care.',
