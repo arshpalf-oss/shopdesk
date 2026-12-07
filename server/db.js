@@ -127,6 +127,7 @@ function migrate(db) {
   };
   ensureColumn('businesses', 'bv_enabled', 'INTEGER DEFAULT 0');
   ensureColumn('products', 'bv', 'REAL DEFAULT 0');
+  ensureColumn('products', 'track_batches', 'INTEGER DEFAULT 0');
   ensureColumn('invoices', 'bv_total', 'REAL DEFAULT 0');
   ensureColumn('invoices', 'offer_discount', 'REAL DEFAULT 0');
   ensureColumn('invoice_items', 'bv', 'REAL DEFAULT 0');
@@ -467,6 +468,43 @@ CREATE TABLE IF NOT EXISTS bv_bill_items (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_bv_bill_items_bill ON bv_bill_items(business_id, bv_bill_id);
+
+CREATE TABLE IF NOT EXISTS batches (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT UNIQUE NOT NULL,
+  business_id TEXT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  batch_no TEXT NOT NULL DEFAULT '',
+  mfg_date TEXT DEFAULT '',
+  exp_date TEXT DEFAULT '',
+  qty REAL NOT NULL DEFAULT 0,
+  qty_in REAL NOT NULL DEFAULT 0,
+  cost REAL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_batches_biz_product ON batches(business_id, product_id);
+CREATE INDEX IF NOT EXISTS idx_batches_biz_exp ON batches(business_id, exp_date);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT UNIQUE NOT NULL,
+  business_id TEXT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  user_name TEXT DEFAULT '',
+  action TEXT NOT NULL,
+  entity TEXT DEFAULT '',
+  detail TEXT DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_biz_time ON audit_log(business_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS ai_settings (
+  business_id TEXT PRIMARY KEY REFERENCES businesses(id) ON DELETE CASCADE,
+  enabled INTEGER DEFAULT 0,
+  base_url TEXT DEFAULT 'https://api.openai.com/v1',
+  model TEXT DEFAULT 'gpt-4o-mini',
+  api_key TEXT DEFAULT '',
+  updated_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS counters (
   business_id TEXT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,

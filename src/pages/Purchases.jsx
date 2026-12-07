@@ -69,12 +69,16 @@ export default function Purchases() {
   const addLine = (p) => {
     setLines((prev) => prev.find((l) => l.product_id === p.id)
       ? prev.map((l) => l.product_id === p.id ? { ...l, qty: l.qty + 1 } : l)
-      : [...prev, { product_id: p.id, name: p.name, unit: p.unit, qty: 24, cost: p.cost, tax_rate: p.tax_rate }]);
+      : [...prev, { product_id: p.id, name: p.name, unit: p.unit, qty: 24, cost: p.cost, tax_rate: p.tax_rate, track_batches: !!p.track_batches, batch_no: '', mfg_date: '', exp_date: '' }]);
     setProductQuery('');
   };
 
   const updateLine = (id, field, value) => {
-    setLines((prev) => prev.map((l) => (l.product_id === id ? { ...l, [field]: Math.max(0, Number(value) || 0) } : l)));
+    setLines((prev) => prev.map((l) => {
+      if (l.product_id !== id) return l;
+      if (field === 'batch_no' || field === 'mfg_date' || field === 'exp_date') return { ...l, [field]: value };
+      return { ...l, [field]: Math.max(0, Number(value) || 0) };
+    }));
   };
   const removeLine = (id) => setLines((prev) => prev.filter((l) => l.product_id !== id));
 
@@ -100,7 +104,7 @@ export default function Purchases() {
           supplier_id: supplierId || null,
           paid: paid === '' ? null : Number(paid),
           status, notes,
-          items: validLines.map((l) => ({ product_id: l.product_id, qty: l.qty, cost: l.cost, tax_rate: l.tax_rate })),
+          items: validLines.map((l) => ({ product_id: l.product_id, qty: l.qty, cost: l.cost, tax_rate: l.tax_rate, batch_no: l.batch_no || '', mfg_date: l.mfg_date || '', exp_date: l.exp_date || '' })),
         },
       });
       toast.success('Purchase recorded', `${created.purchase_no} · stock updated`);
@@ -239,8 +243,15 @@ export default function Purchases() {
             {lines.map((l) => (
               <div key={l.product_id} className="cart-line" style={{ gridTemplateColumns: 'minmax(0,1.6fr) repeat(3, auto) auto', alignItems: 'center' }}>
                 <div style={{ minWidth: 0 }}>
-                  <div className="cart-line-name" style={{ fontSize: 11.5 }}>{l.name}</div>
+                  <div className="cart-line-name" style={{ fontSize: 11.5 }}>{l.name}{l.track_batches && <span className="offer-free-tag" style={{ marginLeft: 6, color: 'var(--cyan)', borderColor: 'rgba(103,232,249,.35)', background: 'rgba(103,232,249,.1)' }}>BATCH</span>}</div>
                   <div className="cell-sub">GST {l.tax_rate}% · {l.unit || 'pcs'}</div>
+                  {l.track_batches && (
+                    <div className="batch-row">
+                      <input className="input mono" placeholder="Batch no" value={l.batch_no} onChange={(e) => updateLine(l.product_id, 'batch_no', e.target.value)} aria-label="Batch number" />
+                      <input type="date" className="input mono" value={l.mfg_date} onChange={(e) => updateLine(l.product_id, 'mfg_date', e.target.value)} aria-label="Manufacture date" title="MFG date" />
+                      <input type="date" className="input mono" value={l.exp_date} onChange={(e) => updateLine(l.product_id, 'exp_date', e.target.value)} aria-label="Expiry date" title="Expiry date" />
+                    </div>
+                  )}
                 </div>
                 <div className="field" style={{ gap: 2 }}><label style={{ fontSize: 8 }}>Qty</label>
                   <input type="number" min="0.01" step="any" className="input mono" value={l.qty} onChange={(e) => updateLine(l.product_id, 'qty', e.target.value)} style={{ width: 74, padding: '6px 8px', fontSize: 12 }} aria-label="Quantity" /></div>

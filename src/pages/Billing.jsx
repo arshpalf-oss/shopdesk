@@ -14,6 +14,7 @@ import { PAY_METHODS } from '../api.js';
 
 const PAY_ICONS = { cash: Banknote, upi: Smartphone, card: CreditCard, bank: Landmark, credit: BookOpen };
 const CART_KEY = 'shopdesk-cart-v1';
+const newLineId = () => `l-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const round2 = (n) => Math.round(n * 100) / 100;
 
 export default function Billing() {
@@ -78,6 +79,20 @@ export default function Billing() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => { localStorage.setItem(CART_KEY, JSON.stringify(cart)); }, [cart]);
+
+  // shopdesk AI drafts carts elsewhere — rehydrate when it writes localStorage
+  useEffect(() => {
+    const onRefresh = () => {
+      try {
+        const fresh = JSON.parse(localStorage.getItem(CART_KEY) || '[]');
+        setCart(fresh.map((l) => ({ ...l, line_id: l.line_id || newLineId(), bv: l.bv || 0 })));
+        play('add');
+      } catch { /* keep current cart */ }
+    };
+    window.addEventListener('shopdesk:cart-refresh', onRefresh);
+    return () => window.removeEventListener('shopdesk:cart-refresh', onRefresh);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const upiId = business?.upi_id || '';
 

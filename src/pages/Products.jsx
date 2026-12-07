@@ -10,7 +10,7 @@ import { useToast, Modal, EmptyState, StockPill, TableSkeleton } from '../compon
 import { formatDate } from '../api.js';
 
 const TAX_RATES = [0, 5, 12, 18, 28];
-const blankProduct = { sku: '', barcode: '', name: '', category_id: '', unit: 'pcs', price: '', cost: '', tax_rate: 5, stock: '', reorder_level: 10, favorite: false, bv: '' };
+const blankProduct = { sku: '', barcode: '', name: '', category_id: '', unit: 'pcs', price: '', cost: '', tax_rate: 5, stock: '', reorder_level: 10, favorite: false, bv: '', track_batches: false };
 
 export default function Products() {
   const { money, user, business } = useApp();
@@ -65,7 +65,7 @@ export default function Products() {
   }, [searchParams]);
 
   const openNew = () => { setForm({ ...blankProduct, sku: `SD-${String(Math.floor(Math.random() * 900) + 61).padStart(3, '0')}` }); setEditing('new'); };
-  const openEdit = (p) => { setForm({ ...p, bv: p.bv ?? '', category_id: p.category_id ?? '', favorite: !!p.favorite }); setEditing(p); };
+  const openEdit = (p) => { setForm({ ...p, bv: p.bv ?? '', category_id: p.category_id ?? '', favorite: !!p.favorite, track_batches: !!p.track_batches }); setEditing(p); };
 
   const saveProduct = async (e) => {
     e.preventDefault();
@@ -230,7 +230,7 @@ export default function Products() {
                       </div>
                     </td>
                     <td><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--muted)' }}><span className="legend-dot" style={{ background: p.category_color || 'var(--muted-2)' }} />{p.category_name || '—'}</span></td>
-                    <td className="num mono">{money(p.price)}<div className="cell-sub">cost {money(p.cost)}</div>{business?.bv_enabled && p.bv > 0 && <div className="cell-sub" style={{ color: 'var(--violet)' }}>BV {p.bv}</div>}</td>
+                    <td className="num mono">{money(p.price)}<div className="cell-sub">cost {money(p.cost)}</div>{business?.bv_enabled && p.bv > 0 && <div className="cell-sub" style={{ color: 'var(--violet)' }}>BV {p.bv}</div>}{p.nearest_exp && <div className="cell-sub" style={{ color: 'var(--amber)' }}>Exp {new Date(p.nearest_exp).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</div>}{p.has_expired_stock && <div className="cell-sub" style={{ color: 'var(--rose)', fontWeight: 700 }}>⚠ expired stock</div>}</td>
                     <td className="num mono" style={{ color: marginOf(p) >= 20 ? 'var(--teal)' : 'var(--muted)' }}>{marginOf(p)}%</td>
                     <td><StockPill stock={p.stock} reorder={p.reorder_level} unit={p.unit} /></td>
                     <td className="mono" style={{ color: 'var(--muted)' }}>{p.tax_rate}%</td>
@@ -296,6 +296,10 @@ export default function Products() {
           <label className="span-2" style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12.5, color: 'var(--muted)', cursor: 'pointer', padding: '4px 0' }}>
             <input type="checkbox" checked={!!form.favorite} onChange={(e) => setForm({ ...form, favorite: e.target.checked })} />
             <Star size={14} color="var(--amber)" /> Mark as favourite (quick-pinned for billing)
+          </label>
+          <label className="span-2" style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12.5, color: 'var(--muted)', cursor: 'pointer', padding: '4px 0' }}>
+            <input type="checkbox" checked={!!form.track_batches} onChange={(e) => setForm({ ...form, track_batches: e.target.checked })} />
+            <Package size={14} color="var(--cyan)" /> Track batch &amp; expiry — pharma / FMCG (FEFO sales, expiry alerts)
           </label>
         </form>
       </Modal>

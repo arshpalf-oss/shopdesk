@@ -43,6 +43,14 @@ app.use(attachUser);
 
 const httpError = (status, message) => Object.assign(new Error(message), { status, expose: true });
 const asyncRoute = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+// append-only audit trail — survives data resets (it IS the compliance record)
+const audit = (req, action, entity, detail) => {
+  try {
+    db.prepare('INSERT INTO audit_log (id, business_id, user_name, action, entity, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(newId(), bId(req), req.user?.name || req.user?.email || 'staff', action, entity || '', String(detail || '').slice(0, 500), nowLocal());
+  } catch (err) { console.error('audit write failed:', err.message); }
+};
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const escapeSearch = (s) => escapeRegExp(String(s || '').trim());
 const parseLocalDay = (iso) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); };
@@ -55,10 +63,18 @@ const LAll = (rows) => serAll(rows);
 function withCategoryInfo(req, products) {
   const cats = db.prepare('SELECT id, name, color FROM categories WHERE business_id = ?').all(bId(req));
   const byId = new Map(cats.map((c) => [c.id, c]));
+  const expiring = db.prepare(`SELECT product_id, MIN(exp_date) AS nearest FROM batches
+    WHERE business_id = ? AND qty > 0 AND exp_date != '' AND exp_date >= ? GROUP BY product_id`).all(bId(req), isoDate());
+  const expByProd = new Map(expiring.map((r) => [r.product_id, r.nearest]));
+  const expired = db.prepare(`SELECT DISTINCT product_id FROM batches
+    WHERE business_id = ? AND qty > 0 AND exp_date != '' AND exp_date < ?`).all(bId(req), isoDate());
+  const expiredSet = new Set(expired.map((r) => r.product_id));
   return products.map((p) => ({
     ...ser(p),
     category_name: p.category_id ? byId.get(p.category_id)?.name || null : null,
     category_color: p.category_id ? byId.get(p.category_id)?.color || null : null,
+    nearest_exp: p.track_batches ? expByProd.get(p.id) || null : null,
+    has_expired_stock: p.track_batches ? expiredSet.has(p.id) : false,
   }));
 }
 
@@ -205,6 +221,8 @@ app.get('/api/dashboard', requireAuth, asyncRoute(async (req, res) => {
   const lowStockDocs = db.prepare('SELECT * FROM products WHERE business_id = ? AND stock <= reorder_level ORDER BY stock ASC LIMIT 8').all(id);
   const lowStock = withCategoryInfo(req, lowStockDocs);
   const lowStockCount = db.prepare('SELECT COUNT(*) AS n FROM products WHERE business_id = ? AND stock <= reorder_level').get(id).n;
+  const expiringSoon = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(qty),0) AS units FROM batches WHERE business_id = ? AND qty > 0 AND exp_date != '' AND exp_date >= ? AND exp_date <= date(?, '+30 day')`).get(id, today, today);
+  const expiredBatches = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(qty),0) AS units FROM batches WHERE business_id = ? AND qty > 0 AND exp_date != '' AND exp_date < ?`).get(id, today);
 
   const topProducts = db.prepare(`SELECT name, SUM(qty) AS qty, SUM(line_total) AS revenue
     FROM invoice_items WHERE business_id = ? AND date >= ? GROUP BY name ORDER BY qty DESC LIMIT 6`)
@@ -244,6 +262,8 @@ app.get('/api/dashboard', requireAuth, asyncRoute(async (req, res) => {
     stockValue: round2(stockAgg.value),
     lowStock,
     lowStockCount,
+    expiringSoon: { batches: expiringSoon.n, units: round2(expiringSoon.units) },
+    expiredBatches: { batches: expiredBatches.n, units: round2(expiredBatches.units) },
     topProducts,
     recentInvoices,
     ticker,
@@ -263,6 +283,7 @@ const productSchema = z.object({
   cost: z.number().min(0).default(0),
   tax_rate: z.number().min(0).max(100).default(0),
   bv: z.number().min(0).max(1000000).optional().default(0),
+  track_batches: z.boolean().optional().default(false),
   stock: z.number().min(0).default(0),
   reorder_level: z.number().min(0).default(0),
   favorite: z.boolean().optional().default(false),
@@ -292,9 +313,9 @@ app.post('/api/products', requireAuth, asyncRoute(async (req, res) => {
   try {
     const product = db.transaction(() => {
       const pid = newId();
-      db.prepare(`INSERT INTO products (id, business_id, sku, barcode, name, category_id, unit, price, cost, tax_rate, bv, stock, reorder_level, favorite, created_at, updated_at)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(pid, bId(req), d.sku.trim(), d.barcode, d.name, d.category_id, d.unit, d.price, d.cost, d.tax_rate, d.bv ?? 0, d.stock, d.reorder_level, d.favorite ? 1 : 0, nowLocal(), nowLocal());
+      db.prepare(`INSERT INTO products (id, business_id, sku, barcode, name, category_id, unit, price, cost, tax_rate, bv, track_batches, stock, reorder_level, favorite, created_at, updated_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(pid, bId(req), d.sku.trim(), d.barcode, d.name, d.category_id, d.unit, d.price, d.cost, d.tax_rate, d.bv ?? 0, d.track_batches ? 1 : 0, d.stock, d.reorder_level, d.favorite ? 1 : 0, nowLocal(), nowLocal());
       if (d.stock > 0) {
         db.prepare('INSERT INTO stock_movements (id, business_id, product_id, delta, reason, ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
           .run(newId(), bId(req), pid, d.stock, 'opening', 'Opening stock', nowLocal());
@@ -319,13 +340,19 @@ app.put('/api/products/:id', requireAuth, asyncRoute(async (req, res) => {
   const prevStock = existing.stock;
   try {
     db.transaction(() => {
-      db.prepare(`UPDATE products SET sku=?, barcode=?, name=?, category_id=?, unit=?, price=?, cost=?, tax_rate=?, bv=?, stock=?, reorder_level=?, favorite=?, updated_at=? WHERE id = ?`)
-        .run(d.sku.trim(), d.barcode, d.name, d.category_id, d.unit, d.price, d.cost, d.tax_rate, d.bv ?? 0, d.stock, d.reorder_level, d.favorite ? 1 : 0, nowLocal(), id);
+      db.prepare(`UPDATE products SET sku=?, barcode=?, name=?, category_id=?, unit=?, price=?, cost=?, tax_rate=?, bv=?, track_batches=?, stock=?, reorder_level=?, favorite=?, updated_at=? WHERE id = ?`)
+        .run(d.sku.trim(), d.barcode, d.name, d.category_id, d.unit, d.price, d.cost, d.tax_rate, d.bv ?? 0, d.track_batches ? 1 : 0, d.stock, d.reorder_level, d.favorite ? 1 : 0, nowLocal(), id);
       const delta = round2(d.stock - prevStock);
       if (delta !== 0) {
         db.prepare('INSERT INTO stock_movements (id, business_id, product_id, delta, reason, ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
           .run(newId(), bId(req), id, delta, 'adjustment', 'Manual edit', nowLocal());
       }
+      const changes = [];
+      if (existing.price !== d.price) changes.push(`price ₹${existing.price}→₹${d.price}`);
+      if ((existing.bv || 0) !== (d.bv ?? 0)) changes.push(`bv ${existing.bv || 0}→${d.bv ?? 0}`);
+      if (!!existing.track_batches !== !!d.track_batches) changes.push(d.track_batches ? 'batch tracking ON' : 'batch tracking OFF');
+      if (existing.name !== d.name) changes.push(`renamed to “${d.name}”`);
+      if (changes.length) audit(req, 'product.update', d.sku.trim(), changes.join(' · '));
     })();
     res.json(L(db.prepare('SELECT * FROM products WHERE id = ?').get(id)));
   } catch (err) {
@@ -337,9 +364,11 @@ app.put('/api/products/:id', requireAuth, asyncRoute(async (req, res) => {
 app.delete('/api/products/:id', requireAdmin, asyncRoute(async (req, res) => {
   const { id } = req.params;
   if (!isValidId(id)) return res.status(400).json({ error: 'Bad product id.' });
+  const existing = db.prepare('SELECT sku, name FROM products WHERE id = ? AND business_id = ?').get(id, bId(req));
   const used = db.prepare('SELECT (SELECT COUNT(*) FROM invoice_items WHERE business_id = ? AND product_id = ?) + (SELECT COUNT(*) FROM purchase_items WHERE business_id = ? AND product_id = ?) AS n')
     .get(bId(req), id, bId(req), id).n;
   if (used > 0) return res.status(409).json({ error: 'This product is used in saved bills, so it can’t be deleted. Set its stock to 0 instead.' });
+  audit(req, 'product.delete', existing?.sku || id, existing?.name || '');
   db.prepare('DELETE FROM products WHERE id = ? AND business_id = ?').run(id, bId(req));
   res.json({ ok: true });
 }));
@@ -350,6 +379,7 @@ app.post('/api/products/:id/adjust-stock', requireAuth, asyncRoute(async (req, r
   const parsed = z.object({
     delta: z.number().refine((n) => n !== 0, 'Enter a non-zero quantity.').refine((n) => Math.abs(n) < 1000000),
     reason: z.string().trim().max(120).default('Adjustment'),
+    batch_id: z.string().trim().max(40).optional().default(''),
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues?.[0]?.message || 'Check the adjustment.' });
   // atomic guarded increment — cannot drive stock negative
@@ -360,8 +390,13 @@ app.post('/api/products/:id/adjust-stock', requireAuth, asyncRoute(async (req, r
     if (!p) return res.status(404).json({ error: 'Product not found.' });
     return res.status(400).json({ error: `Not enough stock — only ${p.stock} ${p.unit} left.` });
   }
+  if (parsed.data.batch_id) {
+    // write-off against one batch only (e.g. expired); clamp at zero, never negative
+    db.prepare('UPDATE batches SET qty = MAX(0, round(qty + ?, 6)) WHERE id = ? AND business_id = ?').run(parsed.data.delta, parsed.data.batch_id, bId(req));
+  }
   db.prepare('INSERT INTO stock_movements (id, business_id, product_id, delta, reason, ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run(newId(), bId(req), id, parsed.data.delta, 'adjustment', parsed.data.reason, nowLocal());
+  audit(req, parsed.data.delta < 0 ? 'stock.writeoff' : 'stock.adjust', id, `${parsed.data.delta > 0 ? '+' : ''}${parsed.data.delta} · ${parsed.data.reason}${parsed.data.batch_id ? ' · batch' : ''}`);
   res.json(L(db.prepare('SELECT * FROM products WHERE id = ?').get(id)));
 }));
 
@@ -736,6 +771,29 @@ app.post('/api/invoices', requireAuth, asyncRoute(async (req, res) => {
         lines.push({ item, calc, prod, bvUnit, lineBv });
       }
 
+      // ---- batch pass (FEFO): batch-tracked products must sell from unexpired batches first ----
+      const today = isoDate();
+      for (const { item, prod } of lines) {
+        if (!prod?.track_batches) continue;
+        const batches = db.prepare(`SELECT * FROM batches WHERE business_id = ? AND product_id = ? AND qty > 0
+          ORDER BY CASE WHEN exp_date = '' THEN '9999-12-31' ELSE exp_date END ASC, created_at ASC`).all(id, prod.id);
+        const usable = batches.filter((b) => b.exp_date === '' || b.exp_date >= today);
+        const batchTotal = batches.reduce((sum, b) => sum + b.qty, 0);
+        // units bought before batch tracking existed / never batched — a legacy pool
+        const unbatched = Math.max(0, round2(prod.stock + item.qty - batchTotal));
+        const nonExpiredQty = round2(usable.reduce((sum, b) => sum + b.qty, 0) + unbatched);
+        if (nonExpiredQty + 1e-9 < item.qty) {
+          throw httpError(400, `Only ${nonExpiredQty} unexpired unit${nonExpiredQty === 1 ? '' : 's'} of “${prod.name}” — expired batches cannot be sold. Write off expired stock in Products → Adjust.`);
+        }
+        let remaining = item.qty;
+        for (const b of usable) {
+          if (remaining <= 0) break;
+          const take = Math.min(b.qty, remaining);
+          if (take > 0) db.prepare('UPDATE batches SET qty = round(qty - ?, 6) WHERE id = ?').run(take, b.id);
+          remaining = round2(remaining - take);
+        }
+      }
+
       const { cgst, sgst, igst } = gstSplit(taxSum, d.is_interstate);
       const offerDiscount = round2(d.offer_discount || 0);
       const grand = Math.max(0, round2(taxableSum + taxSum - d.discount - offerDiscount));
@@ -822,6 +880,7 @@ app.delete('/api/invoices/:id', requireAdmin, asyncRoute(async (req, res) => {
   if (!isValidId(id)) return res.status(400).json({ error: 'Bad bill id.' });
   const invoice = db.prepare('SELECT * FROM invoices WHERE id = ? AND business_id = ?').get(id, bId(req));
   if (!invoice) return res.status(404).json({ error: 'Bill not found.' });
+  audit(req, 'invoice.delete', invoice.invoice_no, `grand ₹${invoice.grand_total}`);
   db.transaction(() => {
     const items = db.prepare('SELECT * FROM invoice_items WHERE business_id = ? AND invoice_id = ?').all(bId(req), id);
     for (const item of items) {
@@ -872,6 +931,9 @@ const purchaseItemSchema = z.object({
   qty: z.number().positive().max(1000000),
   cost: z.number().min(0).max(100000000),
   tax_rate: z.number().min(0).max(100).optional().default(0),
+  batch_no: z.string().trim().max(80).optional().default(''),
+  mfg_date: z.string().trim().max(10).optional().default(''),
+  exp_date: z.string().trim().max(10).optional().default(''),
 });
 
 const purchaseSchema = z.object({
@@ -927,6 +989,10 @@ app.post('/api/purchases', requireAuth, asyncRoute(async (req, res) => {
             .run(item.qty, item.cost, nowLocal(), prod.id, id);
           db.prepare('INSERT INTO stock_movements (id, business_id, product_id, delta, reason, ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
             .run(newId(), id, prod.id, item.qty, 'purchase', purchaseNo, stamp);
+          if (prod.track_batches && (item.batch_no || item.exp_date)) {
+            db.prepare('INSERT INTO batches (id, business_id, product_id, batch_no, mfg_date, exp_date, qty, qty_in, cost, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+              .run(newId(), id, prod.id, item.batch_no || `BATCH-${purchaseNo}`, item.mfg_date || '', item.exp_date || '', item.qty, item.qty, item.cost, stamp);
+          }
         }
       }
       return purchaseId;
@@ -1025,6 +1091,8 @@ app.put('/api/expenses/:id', requireAuth, asyncRoute(async (req, res) => {
 app.delete('/api/expenses/:id', requireAdmin, asyncRoute(async (req, res) => {
   const { id } = req.params;
   if (!isValidId(id)) return res.status(400).json({ error: 'Bad expense id.' });
+  const exp = db.prepare('SELECT amount, category FROM expenses WHERE id = ? AND business_id = ?').get(id, bId(req));
+  if (exp) audit(req, 'expense.delete', exp.category, `₹${exp.amount}`);
   db.prepare('DELETE FROM expenses WHERE id = ? AND business_id = ?').run(id, bId(req));
   res.json({ ok: true });
 }));
@@ -1148,7 +1216,7 @@ app.get('/api/reports/export', requireAuth, asyncRoute(async (req, res) => {
 }));
 
 // ============================================================ settings & backup
-const BACKUP_TABLES = ['categories', 'products', 'customers', 'suppliers', 'invoices', 'invoice_items', 'payments', 'purchases', 'purchase_items', 'expenses', 'stock_movements', 'offers', 'offer_items', 'bv_bills', 'bv_bill_items', 'counters'];
+const BACKUP_TABLES = ['categories', 'products', 'batches', 'customers', 'suppliers', 'invoices', 'invoice_items', 'payments', 'purchases', 'purchase_items', 'expenses', 'stock_movements', 'offers', 'offer_items', 'bv_bills', 'bv_bill_items', 'counters'];
 const TABLE_COLUMNS = {
   categories: ['id', 'name', 'color', 'created_at'],
   products: ['id', 'sku', 'barcode', 'name', 'category_id', 'unit', 'price', 'cost', 'tax_rate', 'bv', 'stock', 'reorder_level', 'favorite', 'created_at', 'updated_at'],
@@ -1160,6 +1228,7 @@ const TABLE_COLUMNS = {
   offer_items: ['id', 'offer_id', 'product_id', 'qty', 'created_at'],
   bv_bills: ['id', 'invoice_id', 'bv_bill_no', 'date', 'customer_id', 'customer_name', 'total_bv', 'created_at'],
   bv_bill_items: ['id', 'bv_bill_id', 'product_id', 'name', 'qty', 'bv_unit', 'line_bv', 'is_free', 'created_at'],
+  batches: ['id', 'product_id', 'batch_no', 'mfg_date', 'exp_date', 'qty', 'qty_in', 'cost', 'created_at'],
   payments: ['id', 'invoice_id', 'amount', 'method', 'note', 'date'],
   purchases: ['id', 'purchase_no', 'supplier_id', 'supplier_name', 'date', 'subtotal', 'tax_total', 'grand_total', 'paid', 'status', 'notes', 'created_at'],
   purchase_items: ['id', 'purchase_id', 'product_id', 'name', 'qty', 'cost', 'tax_rate', 'taxable', 'tax_amount', 'line_total'],
@@ -1167,10 +1236,10 @@ const TABLE_COLUMNS = {
   stock_movements: ['id', 'product_id', 'delta', 'reason', 'ref', 'created_at'],
   counters: ['key', 'value'],
 };
-const BOOL_COLUMNS = new Set(['favorite', 'is_interstate', 'tax_inclusive', 'bv_enabled', 'active', 'is_free']);
+const BOOL_COLUMNS = new Set(['favorite', 'is_interstate', 'tax_inclusive', 'bv_enabled', 'active', 'is_free', 'track_batches']);
 const NUMERIC_COLUMNS = new Set(['price', 'cost', 'tax_rate', 'stock', 'reorder_level', 'qty', 'discount', 'amount', 'delta', 'subtotal', 'taxable', 'tax_amount', 'line_total', 'grand_total', 'paid', 'tax_total', 'cgst', 'sgst', 'igst', 'value', 'default_tax', 'bv', 'bv_total', 'offer_discount', 'cond_value', 'reward_percent', 'reward_amount', 'line_bv', 'total_bv']);
 const BUSINESS_RESTORE_COLUMNS = ['name', 'owner_name', 'email', 'phone', 'address', 'city', 'state', 'pincode', 'gstin', 'invoice_prefix', 'purchase_prefix', 'upi_id', 'currency', 'tax_inclusive', 'default_tax', 'footer_note', 'terms', 'plan', 'trial_ends_at', 'bv_enabled'];
-const ID_DOMAINS = ['categories', 'products', 'customers', 'suppliers', 'invoices', 'purchases', 'offers', 'bv_bills'];
+const ID_DOMAINS = ['categories', 'products', 'batches', 'customers', 'suppliers', 'invoices', 'purchases', 'offers', 'bv_bills'];
 const FK_REWRITE = [
   ['products', 'category_id', 'categories'],
   ['invoices', 'customer_id', 'customers'],
@@ -1190,6 +1259,7 @@ const FK_REWRITE = [
   ['bv_bills', 'customer_id', 'customers'],
   ['bv_bill_items', 'bv_bill_id', 'bv_bills'],
   ['bv_bill_items', 'product_id', 'products'],
+  ['batches', 'product_id', 'products'],
 ];
 
 app.get('/api/settings', requireAuth, asyncRoute(async (req, res) => {
@@ -1220,13 +1290,20 @@ app.put('/api/settings', requireAdmin, asyncRoute(async (req, res) => {
   const parsed = settingsSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues?.[0]?.message || 'Check the settings.' });
   const d = parsed.data;
+  const prev = db.prepare('SELECT name, upi_id, currency, bv_enabled FROM businesses WHERE id = ?').get(bId(req));
   db.prepare(`UPDATE businesses SET name=?, owner_name=?, email=?, phone=?, address=?, city=?, state=?, pincode=?, gstin=?, invoice_prefix=?, purchase_prefix=?, upi_id=?, currency=?, footer_note=?, terms=?, bv_enabled=? WHERE id = ?`)
     .run(d.name, d.owner_name, d.email, d.phone, d.address, d.city, d.state, d.pincode, d.gstin.toUpperCase(), d.invoice_prefix.toUpperCase(), d.purchase_prefix.toUpperCase(), d.upi_id, d.currency, d.footer_note, d.terms, d.bv_enabled ? 1 : 0, bId(req));
+  const notes = [];
+  if (prev?.upi_id !== d.upi_id) notes.push('UPI ID changed');
+  if (!!prev?.bv_enabled !== !!d.bv_enabled) notes.push(d.bv_enabled ? 'BV enabled' : 'BV disabled');
+  if (prev?.currency !== d.currency) notes.push(`currency ${prev?.currency}→${d.currency}`);
+  audit(req, 'settings.update', 'business', notes.join(' · ') || 'profile saved');
   res.json(ser(db.prepare('SELECT * FROM businesses WHERE id = ?').get(bId(req))));
 }));
 
 // wipe all data in this workspace but keep users + business profile (admin; destructive)
 app.post('/api/settings/clear-data', requireAdmin, asyncRoute(async (req, res) => {
+  audit(req, 'workspace.clear', 'all-data', 'Everything wiped except users & business profile');
   clearBusinessData(bId(req));
   res.json({ ok: true });
 }));
@@ -1367,6 +1444,198 @@ app.get('/api/pay-qr', requireAuth, asyncRoute(async (req, res) => {
     qrCache.set(key, dataUrl);
   }
   res.json({ qr: dataUrl, upi });
+}));
+
+// ============================================================ batches & expiry
+app.get('/api/batches/expiring', requireAuth, asyncRoute(async (req, res) => {
+  const days = Math.max(1, Math.min(365, Number(req.query.days) || 30));
+  const today = isoDate();
+  const rows = db.prepare(`SELECT b.*, p.name AS product_name, p.unit FROM batches b
+    JOIN products p ON p.id = b.product_id AND p.business_id = b.business_id
+    WHERE b.business_id = ? AND b.qty > 0 AND b.exp_date != '' AND b.exp_date >= date(?, '-365 day')
+    ORDER BY b.exp_date ASC LIMIT 200`).all(bId(req), today);
+  const limitDay = new Date(); limitDay.setDate(limitDay.getDate() + days);
+  const out = serAll(rows).map((r) => {
+    const daysLeft = Math.floor((new Date(r.exp_date) - new Date(today)) / 86400000);
+    return { ...r, days_left: daysLeft, expired: daysLeft < 0 };
+  }).filter((r) => r.expired || r.exp_date <= limitDay.toISOString().slice(0, 10));
+  res.json(out);
+}));
+
+app.get('/api/products/:id/batches', requireAuth, asyncRoute(async (req, res) => {
+  const { id } = req.params;
+  if (!isValidId(id)) return res.status(400).json({ error: 'Bad product id.' });
+  const rows = db.prepare('SELECT * FROM batches WHERE business_id = ? AND product_id = ? ORDER BY CASE WHEN exp_date = \'\' THEN \'9999-12-31\' ELSE exp_date END ASC').all(bId(req), id);
+  res.json(serAll(rows));
+}));
+
+// ============================================================ audit trail
+app.get('/api/audit', requireAdmin, asyncRoute(async (req, res) => {
+  const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 60));
+  const rows = db.prepare('SELECT id, user_name, action, entity, detail, created_at FROM audit_log WHERE business_id = ? ORDER BY seq DESC LIMIT ?').all(bId(req), limit);
+  res.json(serAll(rows));
+}));
+
+// ============================================================ AI assistant
+// shopdesk AI — chat with your business data. Reads run on the server; writes are
+// proposed as a step plan and only execute after per-step approval (done in the client
+// against the normal, authenticated API). The key stays on this machine either way.
+const AI_DEFAULT_BASE = 'https://api.openai.com/v1';
+const AI_DEFAULT_MODEL = 'gpt-4o-mini';
+const AI_SYSTEM = `You are shopdesk AI, the counter assistant inside shopdesk — a GST billing, inventory and udhaar app for Indian shops. Be brief, warm and practical; Hinglish is fine. Use ₹ figures. Rules:
+- NEVER invent product names, ids, prices, stock or customer details — call a tool to look them up first.
+- To DO something (make a bill, record an expense, add a customer, adjust stock), call the matching WRITE tool ONCE with your best guess of the arguments; the owner approves every step before anything is saved. Do not ask for confirmation in prose — the approval UI does that.
+- For questions ("what did I sell today", "what expires soon", "low stock?"), call the read tools and answer from real data.
+- If the request is vague, ask ONE short question instead of guessing.
+- How-to questions ("how do I do X in shopdesk?"): answer with short numbered steps for the exact screen (Billing, Products, Settings...) and point the owner to Help & Tutorials in the sidebar — every feature has a guide there.
+- Keep replies under 80 words. No markdown headings.`;
+
+const aiReadTools = () => [
+  { type: 'function', function: { name: 'search_products', description: 'Search catalogue by name/SKU/barcode. Returns id, name, price, stock, bv.', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } } },
+  { type: 'function', function: { name: 'find_customer', description: 'Find a customer by name or phone. Returns name, phone, outstanding balance.', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } } },
+  { type: 'function', function: { name: 'today_summary', description: "Today's sales count, revenue, udhaar outstanding, low-stock count.", parameters: { type: 'object', properties: {} } } },
+  { type: 'function', function: { name: 'expiring_batches', description: 'Batches expiring within N days (default 30).', parameters: { type: 'object', properties: { days: { type: 'number' } } } } },
+  { type: 'function', function: { name: 'low_stock', description: 'Products at or below reorder level.', parameters: { type: 'object', properties: {} } } },
+];
+const AI_WRITE_TOOLS = [
+  { type: 'function', function: { name: 'build_bill', description: 'Propose a bill. The owner reviews the cart at the counter before saving — you never complete a sale yourself.', parameters: { type: 'object', properties: { lines: { type: 'array', items: { type: 'object', properties: { query: { type: 'string', description: 'Product name as the owner would say it' }, qty: { type: 'number' } }, required: ['query', 'qty'] } }, customer_name: { type: 'string' }, payment_method: { type: 'string', enum: ['cash', 'upi', 'card', 'bank', 'credit'] } }, required: ['lines'] } } },
+  { type: 'function', function: { name: 'record_expense', description: 'Propose recording a business expense.', parameters: { type: 'object', properties: { amount: { type: 'number' }, category: { type: 'string' }, notes: { type: 'string' } }, required: ['amount'] } } },
+  { type: 'function', function: { name: 'create_customer', description: 'Propose adding a customer.', parameters: { type: 'object', properties: { name: { type: 'string' }, phone: { type: 'string' } }, required: ['name'] } } },
+  { type: 'function', function: { name: 'record_adjustment', description: 'Propose a stock adjustment (e.g. write off expired/damaged goods). delta is signed.', parameters: { type: 'object', properties: { product_query: { type: 'string' }, delta: { type: 'number' }, reason: { type: 'string' } }, required: ['product_query', 'delta'] } } },
+];
+
+const getAiSettings = (businessId) => db.prepare('SELECT * FROM ai_settings WHERE business_id = ?').get(businessId);
+const aiConfigured = (row) => !!(row?.enabled && row?.api_key);
+
+app.get('/api/ai/settings', requireAdmin, asyncRoute(async (req, res) => {
+  const row = getAiSettings(bId(req));
+  res.json({ enabled: !!row?.enabled, base_url: row?.base_url || AI_DEFAULT_BASE, model: row?.model || AI_DEFAULT_MODEL, has_key: !!row?.api_key });
+}));
+
+app.put('/api/ai/settings', requireAdmin, asyncRoute(async (req, res) => {
+  const parsed = z.object({
+    enabled: z.boolean().optional().default(false),
+    base_url: z.string().trim().max(200).default(AI_DEFAULT_BASE),
+    model: z.string().trim().max(80).default(AI_DEFAULT_MODEL),
+    api_key: z.string().trim().max(300).optional().default(''),
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Check the AI settings.' });
+  const d = parsed.data;
+  if (d.base_url && !/^https?:\/\//i.test(d.base_url)) return res.status(400).json({ error: 'Base URL must start with http(s):// — e.g. https://api.openai.com/v1' });
+  const existing = getAiSettings(bId(req));
+  const key = d.api_key || existing?.api_key || '';
+  db.prepare(`INSERT INTO ai_settings (business_id, enabled, base_url, model, api_key, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(business_id) DO UPDATE SET enabled=excluded.enabled, base_url=excluded.base_url, model=excluded.model, api_key=excluded.api_key, updated_at=excluded.updated_at`)
+    .run(bId(req), d.enabled ? 1 : 0, d.base_url.replace(/\/+$/, ''), d.model || AI_DEFAULT_MODEL, key, nowLocal());
+  audit(req, 'ai.settings', 'assistant', d.enabled ? `enabled · ${d.model}` : 'disabled');
+  res.json({ enabled: !!d.enabled, base_url: d.base_url.replace(/\/+$/, ''), model: d.model || AI_DEFAULT_MODEL, has_key: !!key });
+}));
+
+// read tools — executed server-side, scoped to this business only
+function runReadTool(req, name, args) {
+  const id = bId(req);
+  const q = String(args?.query || '').trim();
+  if (name === 'search_products') {
+    const term = likeTerm(escapeSearch(q));
+    const rows = db.prepare(`SELECT id, sku, name, price, cost, stock, unit, bv, track_batches FROM products
+      WHERE business_id = ? AND (lower(name) LIKE lower(?) ESCAPE '\\' OR lower(sku) LIKE lower(?) ESCAPE '\\' OR barcode = ?) ORDER BY name LIMIT 8`)
+      .all(id, term, term, q);
+    return { items: serAll(rows) };
+  }
+  if (name === 'find_customer') {
+    const term = likeTerm(escapeSearch(q));
+    const rows = db.prepare(`SELECT id, name, phone FROM customers WHERE business_id = ? AND (lower(name) LIKE lower(?) ESCAPE '\\' OR phone LIKE ?) ORDER BY name LIMIT 6`).all(id, term, likeTerm(q));
+    const out = serAll(rows).map((c) => {
+      const bal = db.prepare(`SELECT COALESCE(SUM(grand_total - paid),0) AS due FROM invoices WHERE business_id = ? AND customer_id = ? AND status != 'paid'`).get(id, c.id);
+      return { ...c, outstanding: round2(bal.due) };
+    });
+    return { customers: out };
+  }
+  if (name === 'today_summary') {
+    const today = isoDate();
+    const range = dayRange(today);
+    const stats = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(grand_total),0) AS sales FROM invoices WHERE business_id = ? AND date >= ? AND date < ?`).get(id, range.start, range.end);
+    const outstanding = db.prepare(`SELECT COALESCE(SUM(grand_total - paid),0) AS total FROM invoices WHERE business_id = ? AND status != 'paid'`).get(id);
+    const low = db.prepare('SELECT COUNT(*) AS n FROM products WHERE business_id = ? AND stock <= reorder_level').get(id);
+    return { date: today, invoices: stats.n, sales: round2(stats.sales), udhaar_outstanding: round2(outstanding.total), low_stock_items: low.n };
+  }
+  if (name === 'expiring_batches') {
+    const days = Math.max(1, Math.min(365, Number(args?.days) || 30));
+    const today = isoDate();
+    const rows = db.prepare(`SELECT b.batch_no, b.exp_date, b.qty, p.name AS product_name FROM batches b JOIN products p ON p.id = b.product_id WHERE b.business_id = ? AND b.qty > 0 AND b.exp_date != '' AND b.exp_date <= date(?, ?) ORDER BY b.exp_date ASC LIMIT 15`).all(id, today, `+${days} day`);
+    return { days, batches: rows.map((r) => ({ ...r, days_left: Math.floor((new Date(r.exp_date) - new Date(today)) / 86400000) })) };
+  }
+  if (name === 'low_stock') {
+    const rows = db.prepare('SELECT name, stock, unit, reorder_level FROM products WHERE business_id = ? AND stock <= reorder_level ORDER BY stock ASC LIMIT 12').all(id);
+    return { items: serAll(rows) };
+  }
+  return { error: 'unknown tool' };
+}
+
+const AI_WRITE_NAMES = new Set(['build_bill', 'record_expense', 'create_customer', 'record_adjustment']);
+
+app.post('/api/ai/chat', requireAuth, asyncRoute(async (req, res) => {
+  const row = getAiSettings(bId(req));
+  if (!aiConfigured(row)) return res.status(400).json({ error: 'Enable the AI assistant and add your API key in Settings → AI Assistant first.' });
+  const parsed = z.object({
+    messages: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(4000) })).min(1).max(24),
+    page: z.string().trim().max(60).optional().default(''),
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Bad chat payload.' });
+
+  const base = (row.base_url || AI_DEFAULT_BASE).replace(/\/+$/, '');
+  const messages = [
+    { role: 'system', content: `${AI_SYSTEM}\nCurrent page: ${parsed.data.page || 'unknown'}.` },
+    ...parsed.data.messages.slice(-12),
+  ];
+  const tools = [...aiReadTools(), ...AI_WRITE_TOOLS];
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 45000);
+  try {
+    for (let round = 0; round < 5; round += 1) {
+      const upstream = await fetch(`${base}/chat/completions`, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${row.api_key}` },
+        body: JSON.stringify({ model: row.model || AI_DEFAULT_MODEL, messages, tools, tool_choice: 'auto', temperature: 0.3, max_tokens: 800 }),
+      });
+      const body = await upstream.json().catch(() => null);
+      if (!upstream.ok) {
+        const msg = body?.error?.message || body?.message || `Provider returned HTTP ${upstream.status}`;
+        return res.status(502).json({ error: `AI provider error: ${String(msg).slice(0, 200)}` });
+      }
+      const msg = body?.choices?.[0]?.message;
+      if (!msg) return res.status(502).json({ error: 'AI provider returned an empty reply.' });
+
+      if (!msg.tool_calls?.length) {
+        return res.json({ reply: msg.content || '', plan: null });
+      }
+      // read tools run here; write tools become the approval plan
+      const plan = [];
+      messages.push(msg);
+      for (const call of msg.tool_calls) {
+        let args = {};
+        try { args = JSON.parse(call.function?.arguments || '{}'); } catch { args = {}; }
+        const name = call.function?.name;
+        if (AI_WRITE_NAMES.has(name)) {
+          plan.push({ tool: name, args });
+          continue;
+        }
+        const out = runReadTool(req, name, args);
+        messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(out) });
+      }
+      if (plan.length) return res.json({ reply: msg.content || '', plan });
+      // otherwise loop: model continues with tool results in context
+    }
+    return res.status(502).json({ error: 'AI kept calling tools without finishing — try a shorter ask.' });
+  } catch (err) {
+    if (err.name === 'AbortError') return res.status(504).json({ error: 'AI provider timed out after 45s.' });
+    console.error('ai chat error:', err);
+    return res.status(502).json({ error: 'Could not reach the AI provider — check the base URL and your internet connection.' });
+  } finally {
+    clearTimeout(timeout);
+  }
 }));
 
 // ============================================================ errors

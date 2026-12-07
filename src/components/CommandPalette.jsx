@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search, ArrowRight, LayoutDashboard, Zap, ReceiptText, Package, Truck, Users, Factory,
   Wallet, BarChart3, Settings, Plus, UserPlus, FileDown, Loader2, ScanLine,
-  Volume2, SunMoon, ClipboardCheck, BadgePercent,
+  Volume2, SunMoon, ClipboardCheck, BadgePercent, Sparkles, BookOpen,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { useApp } from '../store.jsx';
@@ -26,6 +26,8 @@ const NAV_COMMANDS = [
   { group: 'Quick actions', label: 'Add a customer', icon: UserPlus, path: '/customers?new=1' },
   { group: 'Quick actions', label: 'Record an expense', icon: Wallet, path: '/expenses?new=1' },
   { group: 'Quick actions', label: 'Manage store offers', icon: BadgePercent, path: '/offers' },
+  { group: 'Quick actions', label: 'Ask shopdesk AI', icon: Sparkles, action: 'open-ai' },
+  { group: 'Go to', label: 'Help & tutorials', icon: BookOpen, path: '/help' },
   { group: 'Quick actions', label: 'Download sales CSV (30 days)', icon: FileDown, href: '/api/reports/export' },
   { group: 'Quick actions', label: 'Close the counter — day summary & cash count', icon: ClipboardCheck, action: 'shift-close' },
   { group: 'Appearance', label: 'Toggle interface sounds', icon: Volume2, action: 'toggle-sounds' },
@@ -99,6 +101,7 @@ export default function CommandPalette({ open, onClose, onShiftClose }) {
     if (item.action) {
       onClose();
       if (item.action === 'shift-close') { play('open'); onShiftClose?.(); return; }
+      if (item.action === 'open-ai') { window.dispatchEvent(new CustomEvent('shopdesk:ai', { detail: {} })); return; }
       if (item.action === 'toggle-sounds') {
         const next = !appearance.sounds;
         setAppearance({ sounds: next });
