@@ -1,0 +1,46 @@
+shopdesk — ways to launch (no more typing npm start)
+=====================================================
+
+OPTION 1 (easiest, do this today)
+  Double-click  shopdesk.bat  in the project folder.
+  - First run it installs dependencies and builds the UI (one-time).
+  - Later runs just start the app and open http://127.0.0.1:8787 in your browser.
+  - A small black window titled "shopdesk" stays open — closing it stops the app.
+
+  Make it LOOK like a real app:
+  1. Right-click shopdesk.bat  ->  Show more options  ->  Create shortcut.
+  2. Right-click the shortcut  ->  Properties.
+  3. "Change Icon..."  ->  Browse...  ->  pick  packaging\shopdesk-icon.ico
+     (or  build\icon.ico — same file).
+  4. Rename the shortcut to "shopdesk", drag it to the Desktop / pin to taskbar / Start.
+  .BAT files cannot carry icons themselves — the shortcut is what shows the icon.
+
+OPTION 2 (true .exe, Windows installer or single portable file)
+  On a Windows PC with Node.js 20+ installed:
+    1. git clone (or unzip) this repo,  cd shopdesk
+    2. npm install
+    3. npm run dist
+  Output lands in  release\ :
+    - shopdesk-setup.exe     (NSIS installer: desktop + Start-menu shortcuts, uninstaller)
+    - shopdesk-portable.exe  (single file, run from anywhere, nothing installed)
+  The icon is already wired in package.json (build/icon.ico) — the .exe will
+  carry the shopdesk logo automatically. Each shortcut it creates also uses it.
+  Note: cross-building the Windows .exe from Linux/Mac is not supported without
+  extra tooling (wine), so run this on the Windows machine itself.
+
+OPTION 3 (exe wrapper without npm — only if your PC can't run Node)
+  Use Windows' built-in IExpress wizard (iexpress.exe) to wrap a small script,
+  or a maintained open-source bat2exe tool, pointing it at shopdesk.bat with
+  shopdesk-icon.ico as the icon. The black console window will still appear —
+  that's how you stop the app. If you need a no-console app, use OPTION 2.
+
+LOGO & ICON FILES (in this folder)
+  shopdesk-logo.svg     — vector logo (dark rounded-square, lime→teal ₹/receipt mark)
+  shopdesk-icon-256.png — raster logo, 256×256, transparent padding
+  shopdesk-icon.ico     — multi-size Windows icon (16…256) for shortcuts/.exe
+  Regenerate from the master (public/favicon.svg):  node scripts/make-icon.mjs
+
+TIPS
+  - Port 8787 busy? shopdesk.bat detects a running copy and just opens the browser.
+  - Data lives in  data\shopdesk.db  (plain SQLite) — back it up via Settings → Backup.
+  - For daily counter use: shortcut on Desktop + Shopdesk pinned to taskbar.
