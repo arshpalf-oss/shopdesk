@@ -339,6 +339,18 @@ export default function Settings() {
               <span style={{ fontSize: 11, color: 'var(--muted)' }}>{appearance.celebrate !== false ? 'Confetti burst when a bill is complete' : 'Quiet completion — just the ka-ching'}</span>
             </div>
           </div>
+
+          <div className="field">
+            <label id="ap-autoprint-label">Print after every sale</label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <button type="button" role="switch" aria-checked={!!appearance.autoprint} aria-labelledby="ap-autoprint-label"
+                className={`toggle${appearance.autoprint ? ' on' : ''}`}
+                onClick={() => { setAppearance({ autoprint: !appearance.autoprint }); play('pop'); }}>
+                <span className="knob" />
+              </button>
+              <span style={{ fontSize: 11, color: 'var(--muted)' }}>{appearance.autoprint ? 'Sale done → bill opens, ready to print' : 'Sale done → success screen with one-tap print'}</span>
+            </div>
+          </div>
         </div>
 
         {/* sounds */}

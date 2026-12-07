@@ -31,6 +31,7 @@ export default function Reports() {
   const [loading, setLoading] = useState(true);
   const [expiry, setExpiry] = useState(null);
   const [expiryDays, setExpiryDays] = useState(60);
+  const [hsn, setHsn] = useState(null);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -55,6 +56,9 @@ export default function Reports() {
   };
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    api(`/reports/hsn?from=${from}&to=${to}`).then(setHsn).catch(() => setHsn({ rows: [], totals: {} }));
+  }, [from, to]);
 
   const applyPreset = (id) => {
     setPreset(id);
@@ -151,6 +155,45 @@ export default function Reports() {
               <div className="card-title"><span>Top products by revenue</span><small>in range</small></div>
               {data.topProducts.length ? <BarList items={data.topProducts} valueKey="revenue" formatValue={(v) => money(v, 0)} color="linear-gradient(90deg,#a78bfa,#6ea8fe)" /> : <p style={{ color: 'var(--muted)', fontSize: 12 }}>No items sold.</p>}
             </div>
+          </div>
+
+          {/* ---------- HSN-wise GST summary (GSTR-1 Table 12) ---------- */}
+          <div className="card card-pad section-gap">
+            <div className="card-title"><span>HSN / SAC-wise summary</span><small>GSTR-1 Table 12 · same range as above</small></div>
+            <div className="table-wrap">
+              <table className="data">
+                <thead><tr><th>HSN</th><th className="num">Qty</th><th className="num">Taxable</th><th className="num">CGST</th><th className="num">SGST</th><th className="num">IGST</th><th className="num">Total tax</th></tr></thead>
+                <tbody>
+                  {hsn === null ? <tr><td colSpan={7} style={{ textAlign: 'center', color: 'var(--muted)', padding: 18 }}>Crunching HSN totals…</td></tr>
+                    : hsn.rows.length === 0 ? <tr><td colSpan={7} style={{ textAlign: 'center', color: 'var(--muted)', padding: 20 }}>No sales in this range.</td></tr>
+                    : hsn.rows.map((row) => (
+                      <tr key={row.hsn}>
+                        <td className="mono" style={{ fontWeight: 700, color: row.hsn === '(no HSN)' ? 'var(--amber)' : undefined }}>{row.hsn}</td>
+                        <td className="num mono">{row.qty}</td>
+                        <td className="num mono">{money(row.taxable)}</td>
+                        <td className="num mono">{money(row.cgst)}</td>
+                        <td className="num mono">{money(row.sgst)}</td>
+                        <td className="num mono">{money(row.igst)}</td>
+                        <td className="num mono" style={{ color: 'var(--violet)' }}>{money(row.tax)}</td>
+                      </tr>
+                    ))}
+                </tbody>
+                {hsn?.totals && hsn.rows?.length > 0 && (
+                  <tfoot>
+                    <tr>
+                      <td style={{ fontWeight: 800, fontFamily: 'var(--font-display)' }}>TOTAL</td>
+                      <td className="num" />
+                      <td className="num mono" style={{ fontWeight: 700 }}>{money(hsn.totals.taxable)}</td>
+                      <td className="num mono" style={{ fontWeight: 700 }}>{money(hsn.totals.cgst)}</td>
+                      <td className="num mono" style={{ fontWeight: 700 }}>{money(hsn.totals.sgst)}</td>
+                      <td className="num mono" style={{ fontWeight: 700 }}>{money(hsn.totals.igst)}</td>
+                      <td className="num mono" style={{ fontWeight: 800, color: 'var(--lime)' }}>{money(hsn.totals.tax)}</td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </div>
+            <p style={{ color: 'var(--muted-2)', fontSize: 10.5, marginTop: 10 }}>Items without an HSN land in “(no HSN)” — set them in Products → Edit. Legal minimums (Ntf. 78/2020): ≤ ₹5 crore turnover ⇒ 4 digits (B2B + Table 12); &gt; ₹5 crore ⇒ 6 digits everywhere. B2C invoices ≤ ₹5 crore may omit HSN. GSTN Phase 3 (from May 2025 returns): Table 12 HSNs must come from the portal dropdown, reported separately for B2B and B2C.</p>
           </div>
 
           {/* ---------- expiry watch ---------- */}

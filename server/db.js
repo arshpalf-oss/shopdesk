@@ -139,6 +139,8 @@ function migrate(db) {
   ensureColumn('businesses', 'bill_logo', 'INTEGER DEFAULT 1');
   ensureColumn('businesses', 'bill_qr', 'INTEGER DEFAULT 1');
   ensureColumn('businesses', 'bill_words', 'INTEGER DEFAULT 1');
+  ensureColumn('products', 'hsn', "TEXT DEFAULT ''");
+  ensureColumn('invoice_items', 'hsn', "TEXT DEFAULT ''");
 }
 
 // ---------- ids & time ----------
@@ -250,6 +252,7 @@ CREATE TABLE IF NOT EXISTS products (
   cost REAL DEFAULT 0,
   tax_rate REAL DEFAULT 0,
   bv REAL DEFAULT 0,
+  hsn TEXT DEFAULT '',
   stock REAL DEFAULT 0,
   reorder_level REAL DEFAULT 0,
   favorite INTEGER DEFAULT 0,
@@ -336,6 +339,7 @@ CREATE TABLE IF NOT EXISTS invoice_items (
   tax_amount REAL DEFAULT 0,
   line_total REAL DEFAULT 0,
   bv REAL DEFAULT 0,
+  hsn TEXT DEFAULT '',
   offer_id TEXT DEFAULT '',
   is_free INTEGER DEFAULT 0,
   date TEXT DEFAULT ''

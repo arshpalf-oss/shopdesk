@@ -263,10 +263,15 @@ export default function Billing() {
         offer_discount: totals.offerDiscount,
       };
       const invoice = await api('/invoices', { method: 'POST', body: payload });
-      setSuccess(invoice);
       clearCart();
       loadProducts();
       play('register');
+      if (appearance?.autoprint) {
+        toast.success('Bill saved', `${invoice.invoice_no} · ₹${Number(invoice.grand_total).toFixed(2)}`);
+        navigate(`/invoice/${invoice.id}/print`);
+        return;
+      }
+      setSuccess(invoice);
       if (appearance?.celebrate !== false) fireConfetti();
     } catch (err) {
       toast.error('Bill not saved', err.message);
@@ -592,7 +597,10 @@ export default function Billing() {
                 </button>
               )}
               <button className="btn btn-ghost" style={{ flex: 1, justifyContent: 'center' }} onClick={() => { play('print'); navigate(`/invoice/${success.id}/print`); }}>
-                <Printer size={16} /> Print bill
+                <Printer size={16} /> GST invoice
+              </button>
+              <button className="btn btn-ghost" style={{ flex: 1, justifyContent: 'center' }} onClick={() => { play('print'); navigate(`/invoice/${success.id}/print?fmt=thermal80`); }}>
+                <ReceiptText size={16} /> Thermal receipt
               </button>
               <button className="btn btn-primary" style={{ flex: 1, justifyContent: 'center' }} onClick={() => { setSuccess(null); searchRef.current?.focus(); }}>
                 <Zap size={16} /> New sale

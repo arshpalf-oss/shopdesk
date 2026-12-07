@@ -5,7 +5,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search, ArrowRight, LayoutDashboard, Zap, ReceiptText, Package, Truck, Users, Factory,
-  Wallet, BarChart3, Settings, Plus, UserPlus, FileDown, Loader2, ScanLine,
+  Wallet, BarChart3, Settings, Plus, UserPlus, FileDown, Loader2, ScanLine, BookOpenCheck,
   Volume2, SunMoon, ClipboardCheck, BadgePercent, Sparkles, BookOpen,
 } from 'lucide-react';
 import { api } from '../api.js';
@@ -21,6 +21,7 @@ const NAV_COMMANDS = [
   { group: 'Go to', label: 'Suppliers', icon: Factory, path: '/suppliers' },
   { group: 'Go to', label: 'Expenses', icon: Wallet, path: '/expenses' },
   { group: 'Go to', label: 'Reports & GST', icon: BarChart3, path: '/reports' },
+  { group: 'Go to', label: 'Ledger & Books (Dr/Cr)', icon: BookOpenCheck, path: '/ledger' },
   { group: 'Go to', label: 'Settings', icon: Settings, path: '/settings' },
   { group: 'Quick actions', label: 'Create a new bill', icon: Zap, path: '/billing' },
   { group: 'Quick actions', label: 'Add a product', icon: Plus, path: '/products?new=1' },
