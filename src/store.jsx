@@ -15,6 +15,8 @@ export const APPEARANCE_DEFAULTS = {
   contrast: 'normal',     // normal | high
   glow: true,             // ambient aurora / glows
   textScale: 'md',        // sm | md | lg
+  blur: true,             // backdrop blur behind popups/drawers/palette
+  celebrate: true,        // confetti burst on a completed sale
 };
 
 function loadAppearance() {
@@ -55,6 +57,7 @@ export function AppProvider({ children }) {
       root.dataset.radius = appearance.radius;
       root.dataset.contrast = appearance.contrast;
       root.dataset.glow = appearance.glow ? 'on' : 'off';
+      root.dataset.backdrop = appearance.blur ? 'on' : 'off';
       root.dataset.scale = appearance.textScale;
       const meta = document.querySelector('meta[name="theme-color"]');
       if (meta) meta.setAttribute('content', root.dataset.theme === 'light' ? '#f3f5fa' : '#060a14');

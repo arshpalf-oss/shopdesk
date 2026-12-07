@@ -133,6 +133,12 @@ function migrate(db) {
   ensureColumn('invoice_items', 'bv', 'REAL DEFAULT 0');
   ensureColumn('invoice_items', 'offer_id', "TEXT DEFAULT ''");
   ensureColumn('invoice_items', 'is_free', 'INTEGER DEFAULT 0');
+  // bill format customization (PR: thermal/POS bills + invoice templates)
+  ensureColumn('businesses', 'bill_format', "TEXT DEFAULT 'a4'");
+  ensureColumn('businesses', 'invoice_template', "TEXT DEFAULT 'modern'");
+  ensureColumn('businesses', 'bill_logo', 'INTEGER DEFAULT 1');
+  ensureColumn('businesses', 'bill_qr', 'INTEGER DEFAULT 1');
+  ensureColumn('businesses', 'bill_words', 'INTEGER DEFAULT 1');
 }
 
 // ---------- ids & time ----------
@@ -160,7 +166,7 @@ export function rangeBounds(from, to) {
 
 // ---------- JSON serialization ----------
 // rows come back with seq / business_id; neither belongs on the wire.
-const BOOL_COLS = new Set(['favorite', 'is_interstate', 'tax_inclusive', 'bv_enabled', 'active', 'is_free']);
+const BOOL_COLS = new Set(['favorite', 'is_interstate', 'tax_inclusive', 'bv_enabled', 'active', 'is_free', 'track_batches', 'bill_logo', 'bill_qr', 'bill_words']);
 export function ser(row) {
   if (!row) return null;
   const out = {};

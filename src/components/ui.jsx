@@ -1,5 +1,6 @@
 // shopdesk — shared UI kit: toasts, modal, KPIs, charts, empty states
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CheckCircle2, AlertOctagon, Info, ArrowUpRight, ArrowDownRight, X, PackageOpen } from 'lucide-react';
 import { useApp } from '../store.jsx';
@@ -61,7 +62,7 @@ export function Modal({ open, onClose, title, sub, children, footer, wide }) {
     if (open) window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
-  return (
+  return createPortal(
     <AnimatePresence>
       {open && (
         <motion.div className="modal-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
@@ -82,7 +83,8 @@ export function Modal({ open, onClose, title, sub, children, footer, wide }) {
           </motion.div>
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }
 

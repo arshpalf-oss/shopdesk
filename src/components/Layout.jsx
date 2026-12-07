@@ -1,5 +1,5 @@
 // shopdesk — app shell: sidebar, topbar, palette, route transitions
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -127,6 +127,14 @@ export default function Layout() {
     return () => window.removeEventListener('keydown', onKey);
   }, [navigate, play]);
 
+  // whisper-quiet whoosh on page changes (skip first paint)
+  const firstRoute = useRef(true);
+  useEffect(() => {
+    if (firstRoute.current) { firstRoute.current = false; return; }
+    play('whoosh');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname]);
+
   const dismissBackupNudge = (recordDownload) => {
     try {
       if (recordDownload) localStorage.setItem('shopdesk-last-backup-at', String(Date.now()));
@@ -247,9 +255,9 @@ export default function Layout() {
         <main className="content" id="main-content">
           <AnimatePresence mode="wait" initial={false}>
             <motion.div key={location.pathname} className="motion-route"
-              initial={{ opacity: 0, y: 12, filter: 'blur(3px)' }}
-              animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-              exit={{ opacity: 0, y: -8, filter: 'blur(2px)' }}
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
               transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}>
               <Outlet />
             </motion.div>

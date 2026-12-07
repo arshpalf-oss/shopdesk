@@ -2,7 +2,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Store, ReceiptText, ShieldCheck, Save, Download, Upload, Lock, KeyRound, UserRound, Building2, TriangleAlert, Trash2, BadgeCheck,
-  Monitor, Moon, Sun, Sparkles, Volume2, VolumeX, RotateCw, Wand2, ScrollText,
+  Monitor, Moon, Sun, Sparkles, Volume2, VolumeX, RotateCw, Wand2, ScrollText, Printer,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { CURRENCIES } from '../api.js';
@@ -87,6 +87,8 @@ export default function Settings() {
           invoice_prefix: form.invoice_prefix, purchase_prefix: form.purchase_prefix, upi_id: form.upi_id,
           currency: form.currency, footer_note: form.footer_note, terms: form.terms,
           bv_enabled: !!form.bv_enabled,
+          bill_format: form.bill_format || 'a4', invoice_template: form.invoice_template || 'modern',
+          bill_logo: !!form.bill_logo, bill_qr: !!form.bill_qr, bill_words: !!form.bill_words,
         },
       });
       await refreshBusiness();
@@ -313,6 +315,30 @@ export default function Settings() {
               <span style={{ fontSize: 11, color: 'var(--muted)' }}>{appearance.contrast === 'high' ? 'Bolder text & borders' : 'Standard contrast'}</span>
             </div>
           </div>
+
+          <div className="field">
+            <label id="ap-blur-label">Popup backdrop blur</label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <button type="button" role="switch" aria-checked={appearance.blur !== false} aria-labelledby="ap-blur-label"
+                className={`toggle${appearance.blur !== false ? ' on' : ''}`}
+                onClick={() => { setAppearance({ blur: appearance.blur === false }); play('pop'); }}>
+                <span className="knob" />
+              </button>
+              <span style={{ fontSize: 11, color: 'var(--muted)' }}>{appearance.blur !== false ? 'Menus & dialogs blur the background' : 'Background stays still — dim only'}</span>
+            </div>
+          </div>
+
+          <div className="field">
+            <label id="ap-celebrate-label">Celebrate the sale</label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <button type="button" role="switch" aria-checked={appearance.celebrate !== false} aria-labelledby="ap-celebrate-label"
+                className={`toggle${appearance.celebrate !== false ? ' on' : ''}`}
+                onClick={() => { setAppearance({ celebrate: appearance.celebrate === false }); play('pop'); }}>
+                <span className="knob" />
+              </button>
+              <span style={{ fontSize: 11, color: 'var(--muted)' }}>{appearance.celebrate !== false ? 'Confetti burst when a bill is complete' : 'Quiet completion — just the ka-ching'}</span>
+            </div>
+          </div>
         </div>
 
         {/* sounds */}
@@ -398,6 +424,73 @@ export default function Settings() {
             </div>
           </div>
         </div>
+      </div>
+
+      {/* ============ billing & print formats ============ */}
+      <div className="card card-pad section-gap">
+        <div className="card-title"><span style={{ display: 'flex', alignItems: 'center', gap: 10 }}><Printer size={17} color="var(--lime)" /> Billing &amp; print formats</span><small>A4 · thermal 58/80 mm · POS slip</small></div>
+        <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0, lineHeight: 1.6 }}>
+          Pick what prints when you tap Print on a bill. <b>Thermal</b> widths are for direct thermal receipt printers, <b>POS slip</b> is a roomier counter receipt, and <b>A4</b> is the full GST tax invoice. You can switch format per print too — this is just the default.
+        </p>
+
+        {/* default document */}
+        <div className="field" style={{ marginBottom: 14 }}>
+          <label>Default document</label>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
+            {[
+              ['a4', 'A4 · GST Invoice', 'Full tax invoice — services, wholesale, B2B'],
+              ['thermal80', 'Thermal · 80 mm', 'Everyday retail counter receipt'],
+              ['thermal58', 'Thermal · 58 mm', 'Compact — mobile & canteen printers'],
+              ['pos', 'POS · Counter slip', 'Roomier receipt with GST summary block'],
+            ].map(([value, title, desc]) => (
+              <button key={value} type="button" disabled={!isAdmin} onClick={() => set('bill_format', value)} aria-pressed={form.bill_format === value || (!form.bill_format && value === 'a4')}
+                className={`pick-tile${(form.bill_format || 'a4') === value ? ' active' : ''}`}>
+                <b>{title}</b><span>{desc}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* A4 design */}
+        {(form.bill_format || 'a4') === 'a4' && (
+          <div className="field" style={{ marginBottom: 14 }}>
+            <label>Invoice design <small style={{ color: 'var(--muted-2)', fontWeight: 400 }}>· aesthetic, minimal, premium</small></label>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
+              {[
+                ['modern', 'Modern Classic', 'Clean sans · lime accent · the shopdesk signature'],
+                ['ivory', 'Ivory Minimal', 'Serif letterspaced elegance — boutique & premium retail'],
+                ['ledger', 'Ledger Carbon', 'Mono carbon-copy grid — khatabook energy, boardroom finish'],
+              ].map(([value, title, desc]) => (
+                <button key={value} type="button" disabled={!isAdmin} onClick={() => set('invoice_template', value)} aria-pressed={(form.invoice_template || 'modern') === value}
+                  className={`pick-tile${(form.invoice_template || 'modern') === value ? ' active' : ''}`}>
+                  <b>{title}</b><span>{desc}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* content toggles */}
+        <div className="form-grid" style={{ alignItems: 'start' }}>
+          {[
+            ['bill_logo', 'Shop logo on bills', 'Prints your shopdesk mark in the header'],
+            ['bill_qr', 'UPI payment QR', 'Customers scan-to-pay straight from the paper bill (needs UPI ID)'],
+            ['bill_words', 'Amount in words', '₹ 1,180 → “One Thousand One Hundred Eighty Rupees only”'],
+          ].map(([key, label, hint]) => (
+            <div className="field" key={key}>
+              <label id={`ap-${key}`}>{label}</label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <button type="button" role="switch" aria-checked={form[key] !== 0 && form[key] !== false} aria-labelledby={`ap-${key}`} disabled={!isAdmin}
+                  className={`toggle${form[key] !== 0 && form[key] !== false ? ' on' : ''}`}
+                  onClick={() => set(key, !(form[key] !== 0 && form[key] !== false))}>
+                  <span className="knob" />
+                </button>
+                <span style={{ fontSize: 10.5, color: 'var(--muted)', lineHeight: 1.5 }}>{hint}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+        <span style={{ display: 'block', fontSize: 10, color: 'var(--muted-2)', marginTop: 10 }}>Applies to new prints immediately — “Save changes” above (top-right of this page) stores the formats. Existing bills reprint with whatever you pick per-visit.</span>
       </div>
 
       <div className="grid-dashboard-2">

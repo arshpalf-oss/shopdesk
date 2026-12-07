@@ -1,5 +1,6 @@
 // shopdesk — “Close the counter”: end-of-day summary, cash count & share sheet
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ClipboardCheck, Printer, Copy, CheckCheck, Share2, X, Banknote, Smartphone, CreditCard,
@@ -66,7 +67,7 @@ export default function ShiftClose({ open, onClose }) {
 
   const waLink = `https://wa.me/?text=${encodeURIComponent(summaryText)}`;
 
-  return (
+  return createPortal(
     <AnimatePresence>
       {open && (
         <motion.div className="modal-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
@@ -162,6 +163,7 @@ export default function ShiftClose({ open, onClose }) {
           </motion.div>
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }
